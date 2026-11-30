@@ -217,3 +217,18 @@ export function topCidadesPorUf(e: Estudo, n = 20): Map<string, PorCidade[]> {
   }
   return m
 }
+
+const mediaDe = (v: number, n: number) => (n ? v / n : 0)
+
+/** Transportadora atual mais barata na cidade (com pedidos suficientes para a média valer). */
+export function melhorAtual(c: PorCidade) {
+  const minimo = Math.max(3, Math.round(c.n * 0.05))
+  const cand = c.transp.filter((t) => t.n >= minimo)
+  return (cand.length ? cand : c.transp).reduce((m, t) => (mediaDe(t.atual, t.n) < mediaDe(m.atual, m.n) ? t : m))
+}
+
+/** "Vm Transportes (Tempo Justo ...)" vira "Vm Transportes"; razões sociais longas são cortadas. */
+export const nomeCurto = (s: string) => {
+  const t = s.replace(/\s*\(.*$/, '').trim() || s
+  return t.length > 28 ? t.slice(0, 26) + '…' : t
+}

@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import { FAIXAS_PESO, ROTULO_CLASSE, classe, dif, estudar, rotuloFaixa, topCidadesPorUf, type Estudo, type OpcoesEstudo, type PorCidade, type Soma } from '../lib/competitividade'
+import { FAIXAS_PESO, ROTULO_CLASSE, classe, dif, estudar, melhorAtual, nomeCurto, rotuloFaixa, topCidadesPorUf, type Estudo, type OpcoesEstudo, type PorCidade, type Soma } from '../lib/competitividade'
 import { modoDemo, salvarBasePedidos, salvarTabelaCompetitividade, ultimaBasePedidos, ultimaTabelaCompetitividade, usuarioAtual, type InfoBasePedidos } from '../lib/dados'
 import { data, dataHora, moeda, num } from '../lib/formato'
 import { P, type BasePedidos } from '../lib/pedidosBase'
 import { baixarXlsx, lerArquivo, type Celula } from '../lib/planilha'
+import { baixarHtmlEstudo } from '../lib/competitividadeHtml'
 import { lerTabelaIntelipost, type TabelaIntelipost } from '../lib/tabelaIntelipost'
 
 // Estudo de competitividade: os pedidos reais do período, da mesma origem e nas praças da tabela,
@@ -75,12 +76,6 @@ const calor = (d: number, n: number) => {
   return d < 0 ? `rgba(92, 201, 138, ${a})` : `rgba(239, 107, 107, ${a})`
 }
 
-/** Transportadora atual mais barata na cidade (com pedidos suficientes para a média valer). */
-function melhorAtual(c: PorCidade) {
-  const minimo = Math.max(3, Math.round(c.n * 0.05))
-  const cand = c.transp.filter((t) => t.n >= minimo)
-  return (cand.length ? cand : c.transp).reduce((m, t) => (media(t.atual, t.n) < media(m.atual, m.n) ? t : m))
-}
 
 // O que foi carregado continua disponível ao trocar de aba e voltar: a base fica na memória da página
 // e a última tabela também fica guardada neste navegador.
@@ -381,6 +376,16 @@ function Resultado({
   const transp = e.transportadoras
   const principais = transp.slice(0, 6)
 
+  const [gerando, setGerando] = useState(false)
+  async function gerarHtml() {
+    setGerando(true)
+    try {
+      await baixarHtmlEstudo(e, { minPedidos, geradoPor: (await usuarioAtual())?.email ?? '' })
+    } finally {
+      setGerando(false)
+    }
+  }
+
   async function exportar() {
     const linhaSoma = (s: Soma): Celula[] => [s.n, r2(s.atual), r2(s.sim), r2(s.atual - s.sim), pctNum(dif(s)), r2(media(s.atual, s.n)), r2(media(s.sim, s.n)), pctNum(s.ganha / (s.n || 1)), pctNum(s.atual / (s.valor || 1)), pctNum(s.sim / (s.valor || 1))]
     const cabSoma = ['Pedidos', 'Custo atual (R$)', `Custo ${e.tabela} (R$)`, 'Economia (R$)', 'Diferença (%)', 'Custo médio atual', `Custo médio ${e.tabela}`, '% pedidos mais baratos', 'Frete/valor atual (%)', `Frete/valor ${e.tabela} (%)`]
@@ -437,9 +442,14 @@ function Resultado({
           <h3 style={{ margin: 0 }}>
             {e.tabela} × transportadoras atuais · {e.opcoes.origem}
           </h3>
-          <button className="btn primario" onClick={exportar}>
-            Baixar estudo em Excel
-          </button>
+          <div className="linha" style={{ alignItems: 'center' }}>
+            <button className="btn primario" onClick={gerarHtml} disabled={gerando} title="Arquivo único para enviar por e-mail ou Teams: abre no navegador, sem login">
+              {gerando ? 'Gerando…' : 'Gerar relatório HTML'}
+            </button>
+            <button className="btn" onClick={exportar}>
+              Baixar estudo em Excel
+            </button>
+          </div>
         </div>
         <p style={{ fontSize: '1.05rem', margin: '14px 0' }}>
           Nos <b>{num(t.n)}</b> pedidos de {data(e.opcoes.de)} a {data(e.opcoes.ate)} que saíram da <b>{e.opcoes.origem}</b> para as praças da tabela, o custo com a{' '}
@@ -779,8 +789,3 @@ const cepTxt = (c: number) => {
   return `${s.slice(0, 5)}-${s.slice(5)}`
 }
 
-/** "Vm Transportes (Tempo Justo ...)" vira "Vm Transportes"; razões sociais longas são cortadas. */
-const nomeCurto = (s: string) => {
-  const t = s.replace(/\s*\(.*$/, '').trim() || s
-  return t.length > 28 ? t.slice(0, 26) + '…' : t
-}
