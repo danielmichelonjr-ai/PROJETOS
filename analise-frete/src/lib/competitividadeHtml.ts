@@ -47,13 +47,13 @@ const calor = (d: number, n: number) => {
   return d < 0 ? `background:rgba(34,160,90,${a})` : `background:rgba(214,64,64,${a})`
 }
 
-function tabelaSomas(linhas: { rotulo: string; titulo?: string; s: Soma }[], total: Soma, curto: string) {
+function tabelaSomas(linhas: { rotulo: string; titulo?: string; marca?: string; s: Soma }[], total: Soma, curto: string) {
   return `<div class="tw"><table>
 <thead><tr><th></th><th class="n">Pedidos</th><th class="n">% dos pedidos</th><th class="n">Custo médio atual</th><th class="n">Custo médio ${esc(curto)}</th><th class="n">Diferença</th><th class="barcol"></th><th class="n">Pedidos mais baratos</th></tr></thead>
 <tbody>${linhas
     .map(
-      ({ rotulo, titulo, s }) =>
-        `<tr><td${titulo ? ` title="${esc(titulo)}"` : ''}>${esc(rotulo)}</td><td class="n">${num(s.n)}</td><td class="n">${pctDe(s.n, total.n)}</td><td class="n">${moeda(media(s.atual, s.n))}</td><td class="n">${moeda(media(s.sim, s.n))}</td><td class="n">${difCel(s)}</td><td class="barcol">${barra(dif(s))}</td><td class="n">${pctDe(s.ganha, s.n)}</td></tr>`,
+      ({ rotulo, titulo, marca, s }) =>
+        `<tr${marca ? ' class="propria"' : ''}><td${titulo ? ` title="${esc(titulo)}"` : ''}>${esc(rotulo)}${marca ? ` <span class="chip c-muito">${esc(marca)}</span>` : ''}</td><td class="n">${num(s.n)}</td><td class="n">${pctDe(s.n, total.n)}</td><td class="n">${moeda(media(s.atual, s.n))}</td><td class="n">${moeda(media(s.sim, s.n))}</td><td class="n">${difCel(s)}</td><td class="barcol">${barra(dif(s))}</td><td class="n">${pctDe(s.ganha, s.n)}</td></tr>`,
     )
     .join('')}</tbody>
 <tfoot><tr><td>Total</td><td class="n">${num(total.n)}</td><td class="n">100%</td><td class="n">${moeda(media(total.atual, total.n))}</td><td class="n">${moeda(media(total.sim, total.n))}</td><td class="n">${difCel(total)}</td><td class="barcol">${barra(dif(total))}</td><td class="n">${pctDe(total.ganha, total.n)}</td></tr></tfoot>
@@ -84,6 +84,10 @@ function destaques(e: Estudo, curto: string, minPedidos: number): string[] {
   const t = e.total
   const d = dif(t)
   const out: string[] = []
+  if (e.propria.length) {
+    const p = e.totalPropria
+    out.push(`A ${esc(curto)} <b>já trabalha com a gente e já está ganhando o frete</b> em ${num(p.n)} destes pedidos (${pctDe(p.n, t.n)}), como “${e.propria.map(esc).join('”, “')}”. Nesses pedidos, a tabela em análise daria <b>${sinal(dif(p))}</b> sobre o custo registrado hoje.`)
+  }
   const dias = Math.max(1, (Date.parse(e.opcoes.ate) - Date.parse(e.opcoes.de)) / 864e5 + 1)
   if (d < 0) out.push(`Economia projetada de <b>${moeda0(((t.atual - t.sim) / dias) * 30)}</b> por mês, mantendo o volume e o perfil dos pedidos do período.`)
   else if (d > 0) out.push(`Para empatar com o custo atual, a ${esc(curto)} precisaria reduzir a tabela em <b>${pct1((t.sim - t.atual) / t.sim)}</b> em média (impacto de <b>${moeda0(((t.sim - t.atual) / dias) * 30)}</b> por mês no volume atual).`)
@@ -103,7 +107,7 @@ function destaques(e: Estudo, curto: string, minPedidos: number): string[] {
   else if (caras.length) out.push(`Por peso, é mais cara em todas as faixas com volume relevante.`)
   const eleg = e.cidades.filter((c) => c.n >= minPedidos)
   if (eleg.length) out.push(`É competitiva (mais barata que hoje) em <b>${num(eleg.filter((c) => dif(c) < 0).length)} de ${num(eleg.length)}</b> cidades com ${minPedidos} ou mais pedidos.`)
-  const tr = e.transportadoras.filter((x) => x.n >= Math.max(10, t.n * 0.05))
+  const tr = e.transportadoras.filter((x) => x.n >= Math.max(10, t.n * 0.05) && !e.propria.includes(x.nome))
   if (tr.length > 1) {
     const ganha = tr.reduce((a, b) => (dif(b) < dif(a) ? b : a))
     const perde = tr.reduce((a, b) => (dif(b) > dif(a) ? b : a))
@@ -142,7 +146,7 @@ export function htmlEstudo(e: Estudo, x: ExtrasRelatorio): string {
 <tbody>${top
       .map((c, k) => {
         const m = melhorAtual(c)
-        return `<tr><td class="n muted">${k + 1}</td><td>${esc(c.cidade || '(sem cidade)')}</td><td class="n">${num(c.n)}</td><td class="n">${moeda(media(c.atual, c.n))}</td><td class="n">${moeda(media(c.sim, c.n))}</td><td class="n">${difCel(c)}</td><td>${chip(c)}</td><td title="${esc(m.nome)}">${esc(nomeCurto(m.nome))}</td><td class="n">${moeda(media(m.atual, m.n))}</td></tr>`
+        return `<tr><td class="n muted">${k + 1}</td><td>${esc(c.cidade || '(sem cidade)')}</td><td class="n">${num(c.n)}</td><td class="n">${moeda(media(c.atual, c.n))}</td><td class="n">${moeda(media(c.sim, c.n))}</td><td class="n">${difCel(c)}</td><td>${chip(c)}</td><td title="${esc(m.nome)}">${esc(nomeCurto(m.nome))}${e.propria.includes(m.nome) ? ' <span class="muted">(ela mesma)</span>' : ''}</td><td class="n">${moeda(media(m.atual, m.n))}</td></tr>`
       })
       .join('')}</tbody></table></div>
 <h4>Diferença por faixa de peso nessas cidades</h4>
@@ -208,7 +212,7 @@ ul.dest li::before{content:'';position:absolute;left:15px;top:16px;width:9px;hei
 table{width:100%;border-collapse:collapse;font-size:13px}
 th{font-size:11.5px;text-transform:uppercase;letter-spacing:.03em;color:var(--muted);font-weight:600;text-align:left;border-bottom:2px solid var(--line);padding:8px 9px;vertical-align:bottom}
 td{padding:7px 9px;border-bottom:1px solid var(--line);white-space:nowrap}
-tbody tr:hover td{background:#fafafa}
+tbody tr:hover td{background:#fafafa}tr.propria td{background:#f3fbf6}
 tfoot td,tr.tot td{font-weight:700;border-top:2px solid var(--line);border-bottom:0}
 .n{text-align:right;font-variant-numeric:tabular-nums}
 .muted{color:var(--muted)}
@@ -302,7 +306,7 @@ ${
   principais.length > 1
     ? `<h4>Custo médio por faixa · ${esc(curto)} × principais transportadoras atuais</h4>
 <div class="tw"><table class="calor">
-<thead><tr><th>Faixa de peso</th><th class="n">${esc(curto)}</th>${principais.map((p) => `<th class="n" title="${esc(p.nome)}">${esc(nomeCurto(p.nome))}</th>`).join('')}</tr></thead>
+<thead><tr><th>Faixa de peso</th><th class="n">${esc(curto)}</th>${principais.map((p) => `<th class="n" title="${esc(p.nome)}">${esc(nomeCurto(p.nome))}${e.propria.includes(p.nome) ? '<br><span class="chip c-muito">já ganha o frete</span>' : ''}</th>`).join('')}</tr></thead>
 <tbody>${faixasPeso
         .map(
           ({ i }) =>
@@ -323,7 +327,7 @@ ${
 
 <section class="card"><h2>Transportadoras atuais nas mesmas praças</h2><p class="desc">O que cada transportadora atual custou, comparado com o que a ${esc(curto)} cobraria pelos mesmos pedidos.</p>
 ${tabelaSomas(
-  e.transportadoras.map((p) => ({ rotulo: nomeCurto(p.nome), titulo: p.nome, s: p })),
+  e.transportadoras.map((p) => ({ rotulo: nomeCurto(p.nome), titulo: p.nome, marca: e.propria.includes(p.nome) ? 'já ganha o frete' : undefined, s: p })),
   t,
   curto,
 )}</section>

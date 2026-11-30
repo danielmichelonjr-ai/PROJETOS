@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { FAIXAS_PESO, ROTULO_CLASSE, classe, dif, estudar, melhorAtual, nomeCurto, rotuloFaixa, topCidadesPorUf, type Estudo, type OpcoesEstudo, type PorCidade, type Soma } from '../lib/competitividade'
+import { FAIXAS_PESO, ROTULO_CLASSE, classe, dif, estudar, melhorAtual, mesmaTransportadora, nomeCurto, rotuloFaixa, topCidadesPorUf, type Estudo, type OpcoesEstudo, type PorCidade, type Soma } from '../lib/competitividade'
 import { modoDemo, salvarBasePedidos, salvarTabelaCompetitividade, ultimaBasePedidos, ultimaTabelaCompetitividade, usuarioAtual, type InfoBasePedidos } from '../lib/dados'
 import { data, dataHora, moeda, num } from '../lib/formato'
 import { P, type BasePedidos } from '../lib/pedidosBase'
@@ -407,6 +407,13 @@ function Resultado({
           ['Pedidos em que a tabela é mais barata', t.ganha],
           ['Pedidos da origem fora da área da tabela', e.foraDaArea],
           ['Pedidos na área que saíram de outras origens (não comparados)', e.outrasOrigens],
+          ...(e.propria.length
+            ? ([
+                ['Já ganha o frete hoje (mesma transportadora)', e.propria.join(', ')],
+                ['Pedidos que ela já transporta', e.totalPropria.n],
+                ['Diferença da tabela nesses pedidos (%)', pctNum(dif(e.totalPropria))],
+              ] as Celula[][])
+            : []),
         ],
       },
       { nome: 'Por UF', cabecalho: ['UF', ...cabSoma], linhas: e.porUf.map((u) => [u.uf, ...linhaSoma(u)]) },
@@ -420,7 +427,7 @@ function Resultado({
         cabecalho: ['UF', 'Cidade', 'Faixa de peso', ...cabSoma],
         linhas: [...tops.values()].flat().flatMap((c) => c.faixas.map((f, i) => [c.uf, c.cidade, rotuloFaixa(i), ...linhaSoma(f)] as Celula[]).filter((l) => (l[3] as number) > 0)),
       },
-      { nome: 'Transportadoras', cabecalho: ['Transportadora atual', ...cabSoma], linhas: transp.map((x) => [x.nome, ...linhaSoma(x)]) },
+      { nome: 'Transportadoras', cabecalho: ['Transportadora atual', ...cabSoma, 'Mesma da tabela (já ganha o frete)'], linhas: transp.map((x) => [x.nome, ...linhaSoma(x), e.propria.includes(x.nome) ? 'Sim' : '']) },
       {
         nome: 'Transp x peso',
         cabecalho: ['Transportadora atual', 'Faixa de peso', ...cabSoma],
@@ -460,6 +467,12 @@ function Resultado({
           </b>
           . Ela sairia mais barata em <b>{pctDe(t.ganha, t.n)}</b> dos pedidos.
         </p>
+        {e.propria.length > 0 && (
+          <div className="aviso" style={{ marginBottom: 14 }}>
+            A <b>{curto}</b> já trabalha com a gente e <b>já está ganhando o frete</b> em {num(e.totalPropria.n)} desses pedidos ({pctDe(e.totalPropria.n, t.n)}), como “
+            {e.propria.join('”, “')}”. Nesses pedidos, a tabela em análise daria <Dif s={e.totalPropria} /> sobre o custo registrado hoje.
+          </div>
+        )}
         <div className="kpis">
           <div className="kpi">
             <div className="rotulo">Pedidos comparados</div>
@@ -564,7 +577,10 @@ function Resultado({
                     <td>
                       <Classe s={c} />
                     </td>
-                    <td title={m.nome}>{nomeCurto(m.nome)}</td>
+                    <td title={m.nome}>
+                      {nomeCurto(m.nome)}
+                      {e.propria.includes(m.nome) && <span className="suave"> (ela mesma)</span>}
+                    </td>
                     <td className="num">{moeda(media(m.atual, m.n))}</td>
                     <td className="num">{pctDe(c.ganha, c.n)}</td>
                   </tr>
@@ -628,7 +644,7 @@ function Resultado({
         <p className="suave" style={{ marginTop: -6 }}>
           Cada linha compara o que cada transportadora atual custou com o que a {e.tabela} cobraria pelos mesmos pedidos.
         </p>
-        <TabelaSomas linhas={transp.map((x) => ({ chave: x.nome, rotulo: nomeCurto(x.nome), titulo: x.nome, s: x }))} total={t} nomeTabela={curto} />
+        <TabelaSomas linhas={transp.map((x) => ({ chave: x.nome, rotulo: nomeCurto(x.nome), titulo: x.nome, marca: e.propria.includes(x.nome) ? 'já ganha o frete' : undefined, s: x }))} total={t} nomeTabela={curto} />
 
         <h3 style={{ marginTop: 22 }}>Custo médio por faixa de peso · {curto} × principais transportadoras</h3>
         <div className="tabela-wrap">
@@ -727,7 +743,7 @@ function ListaCidades({ cidades, vazio }: { cidades: PorCidade[]; vazio: string 
   )
 }
 
-function TabelaSomas({ linhas, total, nomeTabela }: { linhas: { chave: string; rotulo: string; titulo?: string; s: Soma }[]; total: Soma; nomeTabela: string }) {
+function TabelaSomas({ linhas, total, nomeTabela }: { linhas: { chave: string; rotulo: string; titulo?: string; marca?: string; s: Soma }[]; total: Soma; nomeTabela: string }) {
   return (
     <div className="tabela-wrap">
       <table>
@@ -746,9 +762,17 @@ function TabelaSomas({ linhas, total, nomeTabela }: { linhas: { chave: string; r
           </tr>
         </thead>
         <tbody>
-          {linhas.map(({ chave, rotulo, titulo, s }) => (
+          {linhas.map(({ chave, rotulo, titulo, marca, s }) => (
             <tr key={chave}>
-              <td title={titulo}>{rotulo}</td>
+              <td title={titulo}>
+                {rotulo}
+                {marca && (
+                  <>
+                    {' '}
+                    <span className="chip ok">{marca}</span>
+                  </>
+                )}
+              </td>
               <td className="num">{num(s.n)}</td>
               <td className="num">{pctDe(s.n, total.n)}</td>
               <td className="num">{moeda(s.atual)}</td>
