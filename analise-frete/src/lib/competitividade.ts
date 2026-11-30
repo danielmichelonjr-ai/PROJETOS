@@ -65,6 +65,28 @@ export interface Estudo {
   /** Por faixa de CEP da tabela: mostra bairros/regiões dentro de uma mesma cidade. */
   faixasCep: (Soma & { cepi: number; cepf: number; cidade: string })[]
   pedidos: PedidoEstudo[]
+  /** Transportadoras atuais que são a própria transportadora em análise (ex.: "Formato Transportes Ltda" no ERP para a tabela "FORMATO TRANSPORTES"). */
+  propria: string[]
+  /** Pedidos da comparação que ela mesma já transporta hoje. */
+  totalPropria: Soma
+}
+
+// Palavras genéricas que não identificam a transportadora.
+const GENERICAS = new Set(['transportes', 'transporte', 'transportadora', 'transp', 'trans', 'ltda', 'me', 'epp', 'eireli', 'sa', 'logistica', 'log', 'cargas', 'carga', 'express', 'expresso', 'standard', 'filial', 'matriz', 'sp', 'rj', 'mg', 'pe', 'de', 'da', 'do', 'e', 'cia', 'tabela', 'ceps', 'ecommerce'])
+const chaveNome = (s: string) =>
+  s
+    .split(' - ')[0]
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]/g, ' ')
+    .split(/\s+/)
+    .filter((p) => p.length >= 3 && !GENERICAS.has(p))[0] ?? ''
+
+/** Se a transportadora atual (nome do ERP) é a mesma da tabela em análise. */
+export function mesmaTransportadora(tabela: string, transp: string): boolean {
+  const a = chaveNome(tabela)
+  return !!a && a === chaveNome(transp)
 }
 
 export const FAIXAS_PESO: [number, number][] = [
@@ -190,6 +212,12 @@ export function estudar(base: BasePedidos, tabela: TabelaIntelipost, opcoes: Opc
     somar(t.faixas[p.faixa], p)
     somar(faixas[p.faixa], p)
   }
+  const propria = [...porTransp.keys()].filter((n) => mesmaTransportadora(tabela.nome, n))
+  const totalPropria = soma()
+  for (const n of propria) {
+    const x = porTransp.get(n)!
+    for (const k of ['n', 'atual', 'sim', 'valor', 'cobrado', 'peso', 'ganha'] as const) totalPropria[k] += x[k]
+  }
   const cidades = [...porCidade.values()].sort((a, b) => b.n - a.n)
   for (const c of cidades) c.transp.sort((a, b) => b.n - a.n)
   return {
@@ -204,6 +232,8 @@ export function estudar(base: BasePedidos, tabela: TabelaIntelipost, opcoes: Opc
     faixas,
     faixasCep: [...porLinha.values()].sort((a, b) => b.n - a.n),
     pedidos,
+    propria,
+    totalPropria,
   }
 }
 
