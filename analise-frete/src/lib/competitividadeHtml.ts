@@ -1,6 +1,6 @@
 // Relatório do estudo de competitividade em um arquivo HTML único, para enviar por e-mail ou Teams.
 // Tudo fica dentro do arquivo (estilos, logo, dados): abre em qualquer navegador, sem login nem internet.
-import { FAIXAS_PESO, ROTULO_CLASSE, classe, dif, melhorAtual, nomeCurto, rotuloFaixa, topCidadesPorUf, type Classe, type Estudo, type PorCidade, type Soma } from './competitividade'
+import { FAIXAS_PESO, ROTULO_CLASSE, classe, dif, melhorAtual, rotuloFaixa, topCidadesPorUf, type Classe, type Estudo, type PorCidade, type Soma } from './competitividade'
 
 export interface ExtrasRelatorio {
   /** Cidades com menos pedidos que isso ficam fora das listas de "muito bem" e "precisa melhorar". */
@@ -80,13 +80,13 @@ function somarFaixas(cidades: PorCidade[]): Soma[] {
 }
 
 /** Frases curtas com o que mais importa no estudo. */
-function destaques(e: Estudo, curto: string, minPedidos: number): string[] {
+function destaques(e: Estudo, curto: string, minPedidos: number, apelido: (nome: string) => string): string[] {
   const t = e.total
   const d = dif(t)
   const out: string[] = []
   if (e.propria.length) {
     const p = e.totalPropria
-    out.push(`A ${esc(curto)} <b>já trabalha com a gente e já está ganhando o frete</b> em ${num(p.n)} destes pedidos (${pctDe(p.n, t.n)}), como “${e.propria.map(esc).join('”, “')}”. Nesses pedidos, a tabela em análise daria <b>${sinal(dif(p))}</b> sobre o custo registrado hoje.`)
+    out.push(`A ${esc(curto)} <b>já trabalha com a gente e já está ganhando o frete</b> em ${num(p.n)} destes pedidos (${pctDe(p.n, t.n)}), como transportadora atual. Nesses pedidos, a tabela em análise daria <b>${sinal(dif(p))}</b> sobre o custo registrado hoje.`)
   }
   const dias = Math.max(1, (Date.parse(e.opcoes.ate) - Date.parse(e.opcoes.de)) / 864e5 + 1)
   if (d < 0) out.push(`Economia projetada de <b>${moeda0(((t.atual - t.sim) / dias) * 30)}</b> por mês, mantendo o volume e o perfil dos pedidos do período.`)
@@ -111,8 +111,8 @@ function destaques(e: Estudo, curto: string, minPedidos: number): string[] {
   if (tr.length > 1) {
     const ganha = tr.reduce((a, b) => (dif(b) < dif(a) ? b : a))
     const perde = tr.reduce((a, b) => (dif(b) > dif(a) ? b : a))
-    if (dif(ganha) < 0) out.push(`Frente às transportadoras atuais, a maior vantagem é sobre a <b>${esc(nomeCurto(ganha.nome))}</b> (${sinal(dif(ganha))}).`)
-    if (dif(perde) > 0) out.push(`A <b>${esc(nomeCurto(perde.nome))}</b> segue mais barata nas mesmas entregas (a ${esc(curto)} sairia ${sinal(dif(perde))}).`)
+    if (dif(ganha) < 0) out.push(`Frente às transportadoras atuais, a maior vantagem é sobre a <b>${esc(apelido(ganha.nome))}</b> (${sinal(dif(ganha))}).`)
+    if (dif(perde) > 0) out.push(`A <b>${esc(apelido(perde.nome))}</b> segue mais barata nas mesmas entregas (a ${esc(curto)} sairia ${sinal(dif(perde))}).`)
   }
   return out
 }
@@ -130,6 +130,11 @@ export function htmlEstudo(e: Estudo, x: ExtrasRelatorio): string {
   const tops = topCidadesPorUf(e, 20)
   const ufs = [...tops.keys()]
   const principais = e.transportadoras.slice(0, 4)
+  // Os nomes das transportadoras atuais não vão para o arquivo: viram "Parceiro 1", "Parceiro 2"… (pela ordem de pedidos).
+  const apelidos = new Map<string, string>()
+  let k = 0
+  for (const x of e.transportadoras) apelidos.set(x.nome, e.propria.includes(x.nome) ? `${curto} (ela mesma)` : /^\(sem /.test(x.nome) ? 'Sem transportadora no ERP' : `Parceiro ${++k}`)
+  const apelido = (nome: string) => apelidos.get(nome) ?? 'Parceiro'
   const veredito =
     d <= -0.1 ? 'Muito competitiva' : d < 0 ? 'Competitiva' : d <= 0.1 ? 'Próxima do custo atual' : 'Acima do custo atual'
   const icms =
@@ -146,7 +151,7 @@ export function htmlEstudo(e: Estudo, x: ExtrasRelatorio): string {
 <tbody>${top
       .map((c, k) => {
         const m = melhorAtual(c)
-        return `<tr><td class="n muted">${k + 1}</td><td>${esc(c.cidade || '(sem cidade)')}</td><td class="n">${num(c.n)}</td><td class="n">${moeda(media(c.atual, c.n))}</td><td class="n">${moeda(media(c.sim, c.n))}</td><td class="n">${difCel(c)}</td><td>${chip(c)}</td><td title="${esc(m.nome)}">${esc(nomeCurto(m.nome))}${e.propria.includes(m.nome) ? ' <span class="muted">(ela mesma)</span>' : ''}</td><td class="n">${moeda(media(m.atual, m.n))}</td></tr>`
+        return `<tr><td class="n muted">${k + 1}</td><td>${esc(c.cidade || '(sem cidade)')}</td><td class="n">${num(c.n)}</td><td class="n">${moeda(media(c.atual, c.n))}</td><td class="n">${moeda(media(c.sim, c.n))}</td><td class="n">${difCel(c)}</td><td>${chip(c)}</td><td>${esc(apelido(m.nome))}</td><td class="n">${moeda(media(m.atual, m.n))}</td></tr>`
       })
       .join('')}</tbody></table></div>
 <h4>Diferença por faixa de peso nessas cidades</h4>
@@ -273,7 +278,7 @@ ${x.logo ? `<img src="${x.logo}" alt="Multimóveis">` : '<span class="marca">MUL
 </div>
 
 <section class="card"><h2>Leitura rápida</h2><p class="desc">O que mais pesa no resultado.</p>
-<ul class="dest">${destaques(e, curto, x.minPedidos)
+<ul class="dest">${destaques(e, curto, x.minPedidos, apelido)
     .map((s) => `<li>${s}</li>`)
     .join('')}</ul></section>
 
@@ -306,7 +311,7 @@ ${
   principais.length > 1
     ? `<h4>Custo médio por faixa · ${esc(curto)} × principais transportadoras atuais</h4>
 <div class="tw"><table class="calor">
-<thead><tr><th>Faixa de peso</th><th class="n">${esc(curto)}</th>${principais.map((p) => `<th class="n" title="${esc(p.nome)}">${esc(nomeCurto(p.nome))}${e.propria.includes(p.nome) ? '<br><span class="chip c-muito">já ganha o frete</span>' : ''}</th>`).join('')}</tr></thead>
+<thead><tr><th>Faixa de peso</th><th class="n">${esc(curto)}</th>${principais.map((p) => `<th class="n">${esc(apelido(p.nome))}${e.propria.includes(p.nome) ? '<br><span class="chip c-muito">já ganha o frete</span>' : ''}</th>`).join('')}</tr></thead>
 <tbody>${faixasPeso
         .map(
           ({ i }) =>
@@ -325,9 +330,9 @@ ${
 }
 </section>
 
-<section class="card"><h2>Transportadoras atuais nas mesmas praças</h2><p class="desc">O que cada transportadora atual custou, comparado com o que a ${esc(curto)} cobraria pelos mesmos pedidos.</p>
+<section class="card"><h2>Transportadoras atuais nas mesmas praças</h2><p class="desc">O que cada transportadora atual custou, comparado com o que a ${esc(curto)} cobraria pelos mesmos pedidos. Para preservar os parceiros, os nomes aparecem como Parceiro 1, Parceiro 2… (do maior para o menor volume de pedidos).</p>
 ${tabelaSomas(
-  e.transportadoras.map((p) => ({ rotulo: nomeCurto(p.nome), titulo: p.nome, marca: e.propria.includes(p.nome) ? 'já ganha o frete' : undefined, s: p })),
+  e.transportadoras.map((p) => ({ rotulo: apelido(p.nome), marca: e.propria.includes(p.nome) ? 'já ganha o frete' : undefined, s: p })),
   t,
   curto,
 )}</section>
