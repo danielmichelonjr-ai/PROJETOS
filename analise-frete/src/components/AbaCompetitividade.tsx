@@ -331,7 +331,13 @@ export default function AbaCompetitividade({ irParaImportacao }: { irParaImporta
           </div>
         )}
         {tabela && tabela.ignoradas.length > 0 && (
-          <div className="aviso">A tabela usa colunas de variação que o simulador ainda não aplica: {tabela.ignoradas.join('; ')}.</div>
+          <div className="aviso">A tabela tem colunas preenchidas que o simulador ainda não aplica (ficam fora do custo da tabela): {tabela.ignoradas.join('; ')}.</div>
+        )}
+        {tabela && tabela.icmsIncluso === null && (
+          <div className="aviso">
+            A tabela não informa se o ICMS está incluso (campo “ICMS Incluso? (S/N)”), então os preços foram usados como estão, sem somar ICMS. Se os preços são sem ICMS, corrija a
+            tabela e envie de novo.
+          </div>
         )}
       </div>
 

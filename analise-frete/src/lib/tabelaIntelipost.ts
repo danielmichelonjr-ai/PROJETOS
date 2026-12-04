@@ -1,5 +1,6 @@
 // Lê uma tabela de frete no modelo oficial da Intelipost e calcula o frete de um pedido com ela,
 // do mesmo jeito que a Intelipost cotaria: faixa de peso (ou excedente), mínimo, ad valorem, taxas e ICMS.
+import { ufDoCep } from './cep'
 import type { Celula } from './planilha'
 
 export interface LinhaTabela {
@@ -35,12 +36,39 @@ const n = (c: Celula | undefined) => {
   return parseFloat(/,/.test(t) ? t.replace(/\./g, '').replace(',', '.') : t)
 }
 
+/**
+ * Nome padronizado da coluna. Aceita também o modelo antigo da Intelipost (planilha "2.5"), que escreve
+ * "GRIS(%)", "TAS VALOR FIXO", "FRETE TOTAL MÍNIMO", "PRAZO(DIAS ÚTEIS)", "PEDÁGIO FRAÇÃO A CADA x KG" etc.
+ */
+function canon(c: string): string {
+  let s = c.replace(/\s*\(\s*/g, ' (').replace(/\s*\)/g, ')').replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim()
+  if (/^PRAZO\b/.test(s)) return 'PRAZO'
+  if (/^(FRETE TOTAL MÍNIMO|FRETE MÍNIMO TOTAL|VALOR MÍNIMO)$/.test(s)) return 'VALOR MÍNIMO DO FRETE'
+  if (/^FRETE VALOR SOBRE A NOTA/.test(s)) return 'FRETE VALOR (%)'
+  if (/^OUTRA TAXA/.test(s) && /ACIMA DE 200 ?KG/.test(s)) return 'OUTRA TAXA FIXO ACIMA DE 200 KG'
+  if (/^OUTRA TAXA \(POR CTE\)$/.test(s)) return 'OUTRA TAXA FIXO'
+  const fr = s.match(/^(PEDÁGIO|CTE|OUTRA TAXA|EMEX) FRAÇÃO A CADA X (100 ?)?KG$/)
+  if (fr) {
+    if (fr[2]) return `${fr[1]} POR 100 KG`
+    return fr[1] === 'OUTRA TAXA' ? 'FAIXA DE PESO (KG) DA OUTRA TAXA FIXO' : `FAIXA DE PESO (KG) DO ${fr[1]} FIXO`
+  }
+  s = s.replace(/ VALOR FIXO$/, ' FIXO')
+  return s
+}
+
+/** Colunas que o simulador usa; as demais preenchidas viram aviso (para nada ser ignorado em silêncio). */
+const CONHECIDAS = new Set<string>([
+  'VALOR EXCEDENTE', 'FRETE VALOR (%)', 'VALOR POR KG', '% SOBRE A NF', 'FRETE MÍNIMO', 'PEDÁGIO POR 100 KG', 'OUTRA TAXA FIXO ACIMA DE 200 KG',
+])
+
 export function lerTabelaIntelipost(linhas: Celula[][], arquivo: string): TabelaIntelipost {
   const h = linhas.slice(0, 30).findIndex((l) => (l ?? []).map(norm).includes('CEPI') && (l ?? []).map(norm).includes('CEPF'))
   if (h < 0) throw new Error(`${arquivo} não parece uma tabela no modelo Intelipost (não achei as colunas CEPI e CEPF).`)
-  const cab = linhas[h].map(norm)
+  const cab = linhas[h].map((c) => canon(norm(c)))
   const col = (nome: string) => cab.indexOf(nome)
-  const [cUf, cCid, cI, cF, cPrazo, cMin, cExc] = ['UF', 'CIDADE', 'CEPI', 'CEPF', 'PRAZO', 'VALOR MÍNIMO DO FRETE', 'VALOR EXCEDENTE'].map(col)
+  const [cUf, cI, cF, cPrazo, cMin, cExc] = ['UF', 'CEPI', 'CEPF', 'PRAZO', 'VALOR MÍNIMO DO FRETE', 'VALOR EXCEDENTE'].map(col)
+  // No modelo antigo o nome da cidade fica na coluna REGIÃO.
+  const cCid = col('CIDADE') >= 0 ? col('CIDADE') : col('REGIÃO')
   // Faixas de peso: cabeçalhos numéricos entre o valor mínimo e o excedente.
   const colsPeso: [number, number][] = []
   for (let i = Math.max(cMin, cF) + 1; i < (cExc > 0 ? cExc : cab.length); i++) {
@@ -48,11 +76,18 @@ export function lerTabelaIntelipost(linhas: Celula[][], arquivo: string): Tabela
     if (p > 0) colsPeso.push([i, p])
   }
   colsPeso.sort((a, b) => a[1] - b[1])
-  const outras = cab.map((c, i) => [c, i] as const).filter(([c, i]) => c && i > cPrazo && !colsPeso.some(([j]) => j === i) && i !== cMin)
+  // Colunas repetidas (as de "faixa" do modelo antigo) valem só na primeira ocorrência.
+  const outras = cab
+    .map((c, i) => [c, i] as const)
+    .filter(([c, i]) => c && i > Math.max(cPrazo, cF) && !colsPeso.some(([j]) => j === i) && i !== cMin && cab.indexOf(c) === i)
 
   // Parâmetros na coluna A: rótulo numa linha, valor na de baixo.
   const param = (re: RegExp) => {
-    for (let r = h + 1; r < Math.min(linhas.length, h + 60); r++) if (re.test(norm(linhas[r]?.[0]))) return linhas[r + 1]?.[0]
+    // Na linha do cabeçalho só vale rótulo curto (modelo antigo: "ICMS Incluso?(S/N)" em A); no modelo novo a A4 tem um texto longo de instruções.
+    for (let r = h; r < Math.min(linhas.length, h + 60); r++) {
+      const t = norm(linhas[r]?.[0])
+      if (re.test(t) && (r > h || t.length <= 40)) return linhas[r + 1]?.[0]
+    }
     return undefined
   }
   const icms = norm(param(/ICMS/))
@@ -70,11 +105,16 @@ export function lerTabelaIntelipost(linhas: Celula[][], arquivo: string): Tabela
       const x = n(l[i])
       if (Number.isFinite(x) && x !== 0) {
         v[c] = x
-        if (/VARIAÇÃO/.test(c)) ignoradas.add(c)
+        if (/VARIAÇÃO/.test(c) || !CONHECIDAS.has(c)) ignoradas.add(c)
       } else if (typeof l[i] === 'string' && /VARIAÇÃO/.test(c) && String(l[i]).trim()) ignoradas.add(c)
     }
+    // Pedágio informado "a cada 100 kg" (modelo antigo): valor por fração de 100 kg.
+    if (v['PEDÁGIO POR 100 KG'] && !v['PEDÁGIO FIXO']) {
+      v['PEDÁGIO FIXO'] = v['PEDÁGIO POR 100 KG']
+      v['FAIXA DE PESO (KG) DO PEDÁGIO FIXO'] = 100
+    }
     out.push({
-      uf: norm(l[cUf]).slice(0, 2),
+      uf: (cUf >= 0 ? norm(l[cUf]).slice(0, 2) : '') || ufDoCep(String(cepi).padStart(8, '0')),
       cidade: String(l[cCid] ?? '').trim(),
       cepi,
       cepf,
@@ -94,7 +134,7 @@ export function lerTabelaIntelipost(linhas: Celula[][], arquivo: string): Tabela
     cepOrigem: oi >= 0 && of >= oi ? [oi, of] : null,
     pesos: colsPeso.map(([, p]) => p),
     linhas: out,
-    ufs: [...new Set(out.map((l) => l.uf))].sort(),
+    ufs: [...new Set(out.map((l) => l.uf).filter(Boolean))].sort(),
     ignoradas: [...ignoradas],
   }
 }
@@ -134,6 +174,8 @@ const TAXAS: { nome: string; pct?: string; base?: 'nf' | 'frete'; fixo?: string;
   { nome: 'CT-e', pct: 'CTE (%)', base: 'nf', fixo: 'CTE FIXO', faixa: 'FAIXA DE PESO (KG) DO CTE FIXO', min: 'CTE MÍNIMO', max: 'CTE MÁXIMO' },
   { nome: 'Outra taxa', pct: 'OUTRA TAXA (%) - SOBRE A NF', base: 'nf', fixo: 'OUTRA TAXA FIXO', faixa: 'FAIXA DE PESO (KG) DA OUTRA TAXA FIXO', min: 'OUTRA TAXA MÍNIMO', max: 'OUTRA TAXA MÁXIMO' },
 ]
+
+for (const t of TAXAS) for (const k of [t.pct, t.fixo, t.faixa, t.min, t.max]) if (k) CONHECIDAS.add(k)
 
 export interface FreteSimulado {
   total: number
@@ -183,13 +225,16 @@ export function simularFrete(t: TabelaIntelipost, cep: number, peso: number, val
   for (const tx of TAXAS) {
     const pct = tx.pct ? v[tx.pct] ?? 0 : 0
     const fixo = tx.fixo ? v[tx.fixo] ?? 0 : 0
-    if (!pct && !fixo) continue
+    const min = tx.min ? v[tx.min] ?? 0 : 0
+    if (!pct && !fixo && !min) continue
     const faixa = tx.faixa ? v[tx.faixa] ?? 0 : 0
     let x = (pct * (tx.base === 'frete' ? frete : valorNf)) / 100 + fixo * (faixa > 0 ? Math.ceil(peso / faixa) : 1)
     if (tx.min && v[tx.min]) x = Math.max(x, v[tx.min])
     if (tx.max && v[tx.max]) x = Math.min(x, v[tx.max])
     taxas += x
   }
+  // Taxa cobrada só em pedidos acima de 200 kg (modelo antigo: "OUTRA TAXA VALOR FIXO – acima de 200kg").
+  if (peso > 200) taxas += v['OUTRA TAXA FIXO ACIMA DE 200 KG'] ?? 0
   const semIcms = frete + adValorem + taxas
   const total = t.icmsIncluso === false && icmsPct > 0 ? semIcms / (1 - icmsPct / 100) : semIcms
   return { total: r2(total), frete: r2(frete), adValorem: r2(adValorem), taxas: r2(taxas), icms: r2(total - semIcms), prazo: l.prazo, linha: l }
