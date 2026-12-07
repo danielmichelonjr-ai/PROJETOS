@@ -20,8 +20,9 @@ export interface DicPedidos {
   canais: string[]
 }
 
-/** [diaIdx, origemIdx, transpIdx, cep (número), cidadeIdx, uf, peso kg, valor produtos, custo transportador, frete cobrado, canalIdx] */
-export type PedidoBase = [number, number, number, number, number, string, number, number, number, number, number]
+/** [diaIdx, origemIdx, transpIdx, cep (número), cidadeIdx, uf, peso kg, valor produtos, custo transportador, frete cobrado, canalIdx, pedido HUB, nota]
+ * (bases gravadas antes de 07/12/2026 não têm pedido e nota) */
+export type PedidoBase = [number, number, number, number, number, string, number, number, number, number, number, string?, string?]
 
 export interface BasePedidos {
   meta: MetaPedidos
@@ -30,7 +31,7 @@ export interface BasePedidos {
   avisos?: string[]
 }
 
-export const P = { dia: 0, origem: 1, transp: 2, cep: 3, cidade: 4, uf: 5, peso: 6, valor: 7, custo: 8, frete: 9, canal: 10 } as const
+export const P = { dia: 0, origem: 1, transp: 2, cep: 3, cidade: 4, uf: 5, peso: 6, valor: 7, custo: 8, frete: 9, canal: 10, pedido: 11, nota: 12 } as const
 
 const COLS = {
   pedido: 'PEDIDO HUB',
@@ -130,6 +131,8 @@ export function processarBasePedidos(todas: Cel[][], fonte: string): BasePedidos
         r2(custo),
         Number.isFinite(frete) ? r2(frete) : 0,
         ix('canais', txt(l[ci.canal])),
+        txt(l[ci.pedido]),
+        txt(l[ci.nota]),
       ],
     })
   }

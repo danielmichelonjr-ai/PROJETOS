@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
-import { FAIXAS_PESO, ROTULO_CLASSE, classe, dif, estudar, melhorAtual, mesmaTransportadora, nomeCurto, rotuloFaixa, topCidadesPorUf, type Estudo, type OpcoesEstudo, type PorCidade, type Soma } from '../lib/competitividade'
+import { FAIXAS_PESO, ROTULO_CLASSE, classe, dif, estudar, type PedidoEstudo, melhorAtual, mesmaTransportadora, nomeCurto, rotuloFaixa, topCidadesPorUf, type Estudo, type OpcoesEstudo, type PorCidade, type Soma } from '../lib/competitividade'
 import { modoDemo, renomearTabelaCompetitividade, salvarBasePedidos, salvarTabelaCompetitividade, ultimaBasePedidos, ultimaTabelaCompetitividade, usuarioAtual, type InfoBasePedidos } from '../lib/dados'
 import { data, dataHora, moeda, num } from '../lib/formato'
 import { P, type BasePedidos } from '../lib/pedidosBase'
 import { baixarXlsx, lerArquivo, type Celula } from '../lib/planilha'
 import { baixarHtmlEstudo } from '../lib/competitividadeHtml'
-import { lerTabelaIntelipost, type TabelaIntelipost } from '../lib/tabelaIntelipost'
+import { aliquotaIcms, lerTabelaIntelipost, simularFrete, type TabelaIntelipost } from '../lib/tabelaIntelipost'
 
 // Estudo de competitividade: os pedidos reais do período, da mesma origem e nas praças da tabela,
 // recotados pela tabela Intelipost da transportadora em análise e comparados com o custo atual.
@@ -380,6 +380,7 @@ export default function AbaCompetitividade({ irParaImportacao }: { irParaImporta
         </div>
       )}
       {estudo && estudo.total.n > 0 && <Resultado e={estudo} tops={tops} ufsTop={ufsTop} ufSel={ufSel} setUfTop={setUfTop} minPedidos={Number(minPedidos) || 1} setMinPedidos={setMinPedidos} />}
+      {estudo && estudo.total.n > 0 && tabela && <Simulador e={estudo} tabela={tabela} />}
     </>
   )
 }
@@ -473,8 +474,8 @@ function Resultado({
       { nome: 'Faixas de CEP', cabecalho: ['CEP inicial', 'CEP final', 'Cidade na tabela', ...cabSoma], linhas: e.faixasCep.map((f) => [cepTxt(f.cepi), cepTxt(f.cepf), f.cidade, ...linhaSoma(f)]) },
       {
         nome: 'Pedidos',
-        cabecalho: ['Data', 'Cidade', 'UF', 'CEP', 'Transportadora atual', 'Peso (kg)', 'Valor produtos', 'Frete cobrado', 'Custo atual', `Custo ${e.tabela}`, 'Diferença (R$)', 'Diferença (%)'],
-        linhas: e.pedidos.map((p) => [p.dia, p.cidade, p.uf, cepTxt(p.cep), p.transp, p.peso, p.valor, p.cobrado, p.atual, p.sim, r2(p.sim - p.atual), pctNum(dif(p))]),
+        cabecalho: ['Pedido', 'Nota', 'Data', 'Cidade', 'UF', 'CEP', 'Transportadora atual', 'Peso (kg)', 'Valor produtos', 'Frete cobrado', 'Custo atual', `Custo ${e.tabela}`, 'Diferença (R$)', 'Diferença (%)'],
+        linhas: e.pedidos.map((p) => [p.pedido, p.nota, p.dia, p.cidade, p.uf, cepTxt(p.cep), p.transp, p.peso, p.valor, p.cobrado, p.atual, p.sim, r2(p.sim - p.atual), pctNum(dif(p))]),
       },
     ])
   }
@@ -745,6 +746,161 @@ function Resultado({
         />
       </div>
     </>
+  )
+}
+
+/** Conferência do cálculo: escolhe um pedido do estudo e mostra cada parcela do frete pela tabela. */
+function Simulador({ e, tabela }: { e: Estudo; tabela: TabelaIntelipost }) {
+  const [busca, setBusca] = useState('')
+  const [sel, setSel] = useState<PedidoEstudo | null>(null)
+  const temNumero = e.pedidos.some((p) => p.pedido)
+  const achados = useMemo(() => {
+    const q = busca.trim().toUpperCase()
+    const dig = q.replace(/\D/g, '')
+    const sem = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
+    const qs = sem(q)
+    const lista = !q
+      ? e.pedidos
+      : e.pedidos.filter(
+          (p) => p.pedido.toUpperCase().includes(q) || (dig.length >= 3 && (p.nota.includes(dig) || String(p.cep).padStart(8, '0').startsWith(dig))) || sem(p.cidade).includes(qs) || sem(p.transp).includes(qs),
+        )
+    return { n: lista.length, itens: lista.slice(-30).reverse() }
+  }, [busca, e.pedidos])
+  useEffect(() => {
+    if (sel && !e.pedidos.includes(sel)) setSel(null)
+  }, [e, sel])
+  const icms = (p: PedidoEstudo) => e.opcoes.icmsFixo ?? aliquotaIcms(e.opcoes.ufOrigem, p.uf)
+  const calc = sel ? simularFrete(tabela, sel.cep, sel.peso, sel.valor, icms(sel), true) : null
+
+  return (
+    <div className="card" id="simulador">
+      <h3>Simulador do cálculo do frete</h3>
+      <p className="suave" style={{ marginTop: -6 }}>
+        Escolha um pedido do estudo para conferir, parcela por parcela, como a {e.tabela} chega no valor, ao lado do custo atual.
+      </p>
+      <div className="linha">
+        <div className="campo" style={{ maxWidth: 420 }}>
+          <label htmlFor="busca-pedido">Buscar pedido</label>
+          <input id="busca-pedido" value={busca} placeholder={temNumero ? 'Nº do pedido, nota, CEP, cidade ou transportadora' : 'CEP, cidade ou transportadora'} onChange={(ev) => setBusca(ev.target.value)} />
+        </div>
+        <span className="suave" style={{ paddingBottom: 9 }}>
+          {num(achados.n)} pedido(s){achados.n > 30 ? ', mostrando os 30 mais recentes' : ''}. Clique em um para ver o cálculo.
+        </span>
+      </div>
+      {!temNumero && <p className="suave">Esta base foi enviada antes do número do pedido ser guardado. Envie a base de pedidos de novo para buscar por nº do pedido ou da nota.</p>}
+      <div className="tabela-wrap" style={{ marginTop: 10, maxHeight: 360 }}>
+        <table>
+          <thead>
+            <tr>
+              {temNumero && <th>Pedido</th>}
+              {temNumero && <th>Nota</th>}
+              <th>Data</th>
+              <th>Cidade</th>
+              <th>CEP</th>
+              <th>Transportadora atual</th>
+              <th className="num">Peso</th>
+              <th className="num">Valor NF</th>
+              <th className="num">Custo atual</th>
+              <th className="num">{nomeCurto(e.tabela)}</th>
+              <th className="num">Diferença</th>
+            </tr>
+          </thead>
+          <tbody>
+            {achados.itens.map((p) => (
+              <tr key={p.i} onClick={() => setSel(p)} style={{ cursor: 'pointer', background: sel === p ? 'rgba(235,199,67,.14)' : undefined }}>
+                {temNumero && <td>{p.pedido}</td>}
+                {temNumero && <td>{p.nota}</td>}
+                <td>{data(p.dia)}</td>
+                <td>
+                  {p.cidade} ({p.uf})
+                </td>
+                <td>{cepTxt(p.cep)}</td>
+                <td>{p.transp}</td>
+                <td className="num">{num(p.peso)} kg</td>
+                <td className="num">{moeda(p.valor)}</td>
+                <td className="num">{moeda(p.atual)}</td>
+                <td className="num">{moeda(p.sim)}</td>
+                <td className="num">
+                  <Dif s={p} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {sel && calc && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, marginTop: 16, alignItems: 'flex-start' }}>
+          <div className="card" style={{ margin: 0, flex: '1 1 300px' }}>
+            <strong>Pedido{sel.pedido ? ` ${sel.pedido}` : ''}</strong>
+            <table style={{ marginTop: 8 }}>
+              <tbody>
+                {[
+                  ['Nota fiscal', sel.nota || '—'],
+                  ['Data', data(sel.dia)],
+                  ['Destino', `${sel.cidade} (${sel.uf}) · CEP ${cepTxt(sel.cep)}`],
+                  ['Origem de coleta', `${e.opcoes.origem} (${e.opcoes.ufOrigem})`],
+                  ['Peso', `${num(sel.peso)} kg`],
+                  ['Valor dos produtos (NF)', moeda(sel.valor)],
+                  ['Frete cobrado do cliente', moeda(sel.cobrado)],
+                ].map(([a, b]) => (
+                  <tr key={a}>
+                    <td className="suave">{a}</td>
+                    <td className="num">{b}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div style={{ marginTop: 14 }}>
+              <strong>Custo atual</strong>
+              <p style={{ margin: '6px 0 0' }}>
+                <b style={{ fontSize: '1.4rem' }}>{moeda(sel.atual)}</b> com {sel.transp}
+              </p>
+              <p className="suave" style={{ margin: '4px 0 0' }}>
+                Cotação do transportador registrada no pedido (coluna COTAÇÃO TRANSPORTADOR), já com as taxas e impostos que ele cobrou.
+              </p>
+            </div>
+          </div>
+          <div className="card" style={{ margin: 0, flex: '3 1 520px', minWidth: 0 }}>
+            <strong>Cálculo pela {e.tabela}</strong>
+            <div className="tabela-wrap" style={{ marginTop: 8 }}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Parcela</th>
+                    <th>Como foi calculada</th>
+                    <th className="num">Valor</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {calc.detalhe!.map((d, k) => (
+                    <tr key={k} className={d.info ? 'suave' : undefined}>
+                      <td style={{ whiteSpace: 'normal', minWidth: 110, fontWeight: d.info ? 400 : 600 }}>{d.item}</td>
+                      <td style={{ whiteSpace: 'normal' }}>{d.conta}</td>
+                      <td className="num">{d.info && !d.valor ? '' : moeda(d.valor)}</td>
+                    </tr>
+                  ))}
+                  <tr>
+                    <td style={{ fontWeight: 700 }}>Total pela tabela</td>
+                    <td />
+                    <td className="num" style={{ fontWeight: 700, fontSize: '1.1rem' }}>
+                      {moeda(calc.total)}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style={{ fontWeight: 700, whiteSpace: 'normal' }}>Diferença para o custo atual</td>
+                    <td style={{ whiteSpace: 'normal' }}>
+                      {calc.total > sel.atual ? 'a tabela sai mais cara' : calc.total < sel.atual ? 'a tabela sai mais barata' : 'mesmo valor'} (<Dif s={{ atual: sel.atual, sim: calc.total }} />)
+                    </td>
+                    <td className="num">{moeda(r2(calc.total - sel.atual))}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
   )
 }
 
