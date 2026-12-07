@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { FAIXAS_PESO, ROTULO_CLASSE, classe, dif, estudar, melhorAtual, mesmaTransportadora, nomeCurto, rotuloFaixa, topCidadesPorUf, type Estudo, type OpcoesEstudo, type PorCidade, type Soma } from '../lib/competitividade'
-import { modoDemo, salvarBasePedidos, salvarTabelaCompetitividade, ultimaBasePedidos, ultimaTabelaCompetitividade, usuarioAtual, type InfoBasePedidos } from '../lib/dados'
+import { modoDemo, renomearTabelaCompetitividade, salvarBasePedidos, salvarTabelaCompetitividade, ultimaBasePedidos, ultimaTabelaCompetitividade, usuarioAtual, type InfoBasePedidos } from '../lib/dados'
 import { data, dataHora, moeda, num } from '../lib/formato'
 import { P, type BasePedidos } from '../lib/pedidosBase'
 import { baixarXlsx, lerArquivo, type Celula } from '../lib/planilha'
@@ -122,6 +122,20 @@ export default function AbaCompetitividade({ irParaImportacao }: { irParaImporta
   const [ate, setAte] = useState(memoria.ate)
   const [ufTop, setUfTop] = useState('')
   const [minPedidos, setMinPedidos] = useState('5')
+  const [nomeTransp, setNomeTransp] = useState(memoria.tabela?.nome ?? '')
+  useEffect(() => setNomeTransp(tabela?.nome ?? ''), [tabela?.nome])
+
+  /** O nome digitado passa a ser o nome da transportadora em todo o estudo (tela, Excel e HTML). */
+  function confirmarNome() {
+    const nome = nomeTransp.replace(/\s+/g, ' ').trim()
+    if (!tabela) return
+    if (!nome) return setNomeTransp(tabela.nome)
+    if (nome === tabela.nome) return
+    const t = { ...tabela, nome }
+    setTabela(t)
+    guardarTabela(t)
+    renomearTabelaCompetitividade(t).catch((e) => setMsgTabela(`O nome ficou só neste navegador: ${e.message}`))
+  }
 
   useEffect(() => {
     Object.assign(memoria, { base, info, tabela, infoTabela, origem, de, ate })
@@ -265,11 +279,28 @@ export default function AbaCompetitividade({ irParaImportacao }: { irParaImporta
             <strong>2. Tabela da transportadora em análise</strong>
             <span className="suave">
               {tabela
-                ? `${tabela.nome} · ${num(tabela.linhas.length)} faixas de CEP · ${tabela.ufs.join(', ')} · pesos até ${tabela.pesos[tabela.pesos.length - 1] ?? '—'} kg · ICMS ${tabela.icmsIncluso === false ? 'não incluso' : tabela.icmsIncluso ? 'incluso' : 'não informado'}${infoTabela ? ` · ${infoTabela}` : ''}`
+                ? `${tabela.arquivo || tabela.nome} · ${num(tabela.linhas.length)} faixas de CEP · ${tabela.ufs.join(', ')} · pesos até ${tabela.pesos[tabela.pesos.length - 1] ?? '—'} kg · ICMS ${tabela.icmsIncluso === false ? 'não incluso' : tabela.icmsIncluso ? 'incluso' : 'não informado'}${infoTabela ? ` · ${infoTabela}` : ''}`
                 : 'Planilha no modelo Intelipost (a que sai em Importar propostas). Clique para enviar.'}
             </span>
           </label>
         </div>
+        {tabela && (
+          <div className="linha" style={{ marginTop: 12 }}>
+            <div className="campo" style={{ maxWidth: 420 }}>
+              <label htmlFor="nome-transp">Qual nome da transportadora</label>
+              <input
+                id="nome-transp"
+                value={nomeTransp}
+                placeholder="Ex.: TRANSITO BRASIL"
+                maxLength={60}
+                onChange={(e) => setNomeTransp(e.target.value)}
+                onBlur={confirmarNome}
+                onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
+              />
+            </div>
+            <span className="suave" style={{ paddingBottom: 9 }}>Preencha antes de gerar o relatório: esse nome vale para a tela, o Excel e o relatório HTML.</span>
+          </div>
+        )}
         {msgBase && <p className="suave" style={{ marginTop: 10 }}>{msgBase}</p>}
         {msgTabela && <p className="erro" style={{ marginTop: 10 }}>{msgTabela}</p>}
         {modoDemo && <p className="suave">Modo demonstração: a base de pedidos fica só nesta sessão.</p>}
