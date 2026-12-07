@@ -36,6 +36,9 @@ export interface PorCidade extends Soma {
 
 export interface PedidoEstudo {
   i: number
+  /** Número do pedido no HUB e da nota (vazios em bases antigas). */
+  pedido: string
+  nota: string
   dia: string
   cidade: string
   uf: string
@@ -168,6 +171,8 @@ export function estudar(base: BasePedidos, tabela: TabelaIntelipost, opcoes: Opc
     }
     const pe: PedidoEstudo = {
       i,
+      pedido: p[P.pedido] ?? '',
+      nota: p[P.nota] ?? '',
       dia,
       cidade: dic.cidades[p[P.cidade]],
       uf: p[P.uf],
