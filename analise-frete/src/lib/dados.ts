@@ -352,6 +352,13 @@ export async function salvarTabelaCompetitividade(tabela: TabelaIntelipost, emai
   await supabase.from('competitividade_tabelas').delete().neq('id', data.id)
 }
 
+/** Troca o nome da transportadora da tabela guardada para a equipe (só existe uma). */
+export async function renomearTabelaCompetitividade(tabela: TabelaIntelipost) {
+  if (!supabase) return
+  const { error } = await supabase.from('competitividade_tabelas').update({ nome: tabela.nome, tabela }).not('id', 'is', null)
+  if (error) throw new Error(error.message)
+}
+
 // ---------- Armazenamento local (modo demonstração) ----------
 
 function lerLocal<T>(chave: string, padrao: T): T {
