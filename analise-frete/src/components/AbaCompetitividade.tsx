@@ -379,7 +379,7 @@ export default function AbaCompetitividade({ irParaImportacao }: { irParaImporta
           </p>
         </div>
       )}
-      {estudo && estudo.total.n > 0 && <Resultado e={estudo} tops={tops} ufsTop={ufsTop} ufSel={ufSel} setUfTop={setUfTop} minPedidos={Number(minPedidos) || 1} setMinPedidos={setMinPedidos} />}
+      {estudo && estudo.total.n > 0 && <Resultado e={estudo} tabela={tabela!} tops={tops} ufsTop={ufsTop} ufSel={ufSel} setUfTop={setUfTop} minPedidos={Number(minPedidos) || 1} setMinPedidos={setMinPedidos} />}
       {estudo && estudo.total.n > 0 && tabela && <Simulador e={estudo} tabela={tabela} />}
     </>
   )
@@ -387,6 +387,7 @@ export default function AbaCompetitividade({ irParaImportacao }: { irParaImporta
 
 function Resultado({
   e,
+  tabela,
   tops,
   ufsTop,
   ufSel,
@@ -395,6 +396,7 @@ function Resultado({
   setMinPedidos,
 }: {
   e: Estudo
+  tabela: TabelaIntelipost
   tops: Map<string, PorCidade[]>
   ufsTop: string[]
   ufSel: string
@@ -418,7 +420,7 @@ function Resultado({
   async function gerarHtml() {
     setGerando(true)
     try {
-      await baixarHtmlEstudo(e, { minPedidos, geradoPor: (await usuarioAtual())?.email ?? '' })
+      await baixarHtmlEstudo(e, { minPedidos, tabela, geradoPor: (await usuarioAtual())?.email ?? '' })
     } finally {
       setGerando(false)
     }

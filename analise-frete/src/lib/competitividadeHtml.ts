@@ -1,5 +1,6 @@
 // Relatório do estudo de competitividade em um arquivo HTML único, para enviar por e-mail ou Teams.
 // Tudo fica dentro do arquivo (estilos, logo, dados): abre em qualquer navegador, sem login nem internet.
+import { aliquotaIcms, simularFrete, type TabelaIntelipost } from './tabelaIntelipost'
 import { FAIXAS_PESO, ROTULO_CLASSE, classe, dif, melhorAtual, rotuloFaixa, topCidadesPorUf, type Classe, type Estudo, type PorCidade, type Soma } from './competitividade'
 
 export interface ExtrasRelatorio {
@@ -8,6 +9,29 @@ export interface ExtrasRelatorio {
   /** Logo em data URL (opcional). */
   logo?: string
   geradoPor?: string
+  /** Com a tabela, o arquivo leva o simulador do cálculo de cada pedido. */
+  tabela?: TabelaIntelipost
+}
+
+/**
+ * Dados do simulador embutidos no arquivo: cada pedido com o cálculo parcela a parcela.
+ * Textos repetidos ficam num dicionário (S) para o arquivo não crescer demais.
+ */
+function dadosSimulador(e: Estudo, t: TabelaIntelipost, apelido: (n: string) => string) {
+  const S: string[] = []
+  const ix = new Map<string, number>()
+  const id = (x: string) => {
+    let i = ix.get(x)
+    if (i === undefined) (i = S.length), ix.set(x, i), S.push(x)
+    return i
+  }
+  const P = [...e.pedidos].reverse().map((p) => {
+    const icms = e.opcoes.icmsFixo ?? aliquotaIcms(e.opcoes.ufOrigem, p.uf)
+    const c = simularFrete(t, p.cep, p.peso, p.valor, icms, true)
+    const det = (c?.detalhe ?? []).map((d) => [id(d.item), id(d.conta), d.valor, d.info ? 1 : 0])
+    return [p.pedido, p.nota, p.dia, id(p.cidade), p.uf, p.cep, id(apelido(p.transp)), p.peso, p.valor, p.atual, c?.total ?? p.sim, det]
+  })
+  return JSON.stringify({ S, P }).replace(/</g, '\\u003c')
 }
 
 const moedaFmt = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
@@ -220,6 +244,16 @@ td{padding:7px 9px;border-bottom:1px solid var(--line);white-space:nowrap}
 tbody tr:hover td{background:#fafafa}tr.propria td{background:#f3fbf6}
 tfoot td,tr.tot td{font-weight:700;border-top:2px solid var(--line);border-bottom:0}
 .n{text-align:right;font-variant-numeric:tabular-nums}
+.busca{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:0 0 10px}
+.busca input{flex:0 1 420px;min-width:0;width:100%;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px}
+.rolagem{overflow:auto;max-height:340px;border:1px solid var(--line);border-radius:8px}
+#sim-lista tr{cursor:pointer}#sim-lista tr:hover td{background:#fafafa}#sim-lista tr.sel td{background:#fdf6dc}
+.sim-grade{display:flex;flex-wrap:wrap;gap:16px;margin-top:16px;align-items:flex-start}
+.sim-caixa{border:1px solid var(--line);border-radius:10px;padding:14px 16px;flex:1 1 300px;min-width:0}
+.sim-caixa+.sim-caixa{flex:3 1 520px}
+.sim-caixa h3{margin:0 0 8px}
+.sim-atual{font-size:26px;font-weight:800}
+.sim-caixa td{white-space:normal}td.parc{min-width:110px}td.forte{font-weight:600}
 .muted{color:var(--muted)}
 .bom{color:var(--bom)}.ruim{color:var(--ruim)}
 .barcol{width:124px}
@@ -244,7 +278,7 @@ details.notas summary{cursor:pointer;font-weight:600;color:var(--fg)}
 details.notas li{margin:4px 0}
 footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 34px}
 @media (max-width:860px){.kpis{grid-template-columns:repeat(2,1fr)}.duas{grid-template-columns:1fr}.veredito{grid-template-columns:1fr}.veredito .grande{font-size:36px}}
-@media print{
+@media print{#simulador{display:none}
   body{background:#fff;font-size:12px}.wrap{max-width:none;padding:0 8mm}.card,.kpi{box-shadow:none}
   .abas{display:none}.painel[hidden]{display:block!important}.so-print{display:block;margin-top:14px}
   .tw{overflow:visible}details.notas{display:block}details.notas:not([open])>*:not(summary){display:block}
@@ -353,6 +387,16 @@ ${
     : ''
 }
 
+${
+  x.tabela && e.pedidos.length
+    ? `<section class="card" id="simulador"><h2>Simulador do cálculo do frete</h2><p class="desc">Busque um pedido do estudo para conferir, parcela por parcela, como a ${esc(curto)} chega no valor, ao lado do custo atual.</p>
+<div class="busca"><input id="sim-busca" type="search" placeholder="Nº do pedido, nota, CEP, cidade ou parceiro" aria-label="Buscar pedido"><span id="sim-info" class="muted"></span></div>
+<div class="rolagem"><table><thead><tr><th>Pedido</th><th>Nota</th><th>Data</th><th>Cidade</th><th>CEP</th><th>Transportadora atual</th><th class="n">Peso</th><th class="n">Valor NF</th><th class="n">Custo atual</th><th class="n">${esc(curto)}</th><th class="n">Diferença</th></tr></thead><tbody id="sim-lista"></tbody></table></div>
+<div id="sim-det"></div>
+<script type="application/json" id="sim-dados">${dadosSimulador(e, x.tabela, apelido)}</script>
+</section>`
+    : ''
+}
 <section class="card"><details class="notas"><summary>Como o estudo foi feito</summary><ul>
 <li>Pedidos reais pagos de ${dataBr(e.opcoes.de)} a ${dataBr(e.opcoes.ate)}, sem cancelados. A origem de coleta vem da série da nota fiscal; só entram pedidos da <b>${esc(e.opcoes.origem)}</b>.</li>
 <li>Só entram os CEPs atendidos pela tabela da ${esc(curto)}. Ficaram fora ${num(e.foraDaArea)} pedidos da ${esc(e.opcoes.origem)} para CEPs que a tabela não atende, e ${num(e.outrasOrigens)} pedidos para a área da tabela que saíram de outras origens.</li>
@@ -369,6 +413,47 @@ document.querySelectorAll('.abas button').forEach(function (b) {
     document.querySelectorAll('.painel').forEach(function (p) { p.hidden = p.getAttribute('data-uf') !== b.getAttribute('data-uf'); });
   });
 });
+(function () {
+  var el = document.getElementById('sim-dados');
+  if (!el) return;
+  var D = JSON.parse(el.textContent), S = D.S, P = D.P, sel = null;
+  var nf = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+  var kg = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3 });
+  var m = function (x) { return nf.format(x || 0); };
+  var esc = function (x) { return String(x == null ? '' : x).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var cep = function (c) { var s = String(c).padStart(8, '0'); return s.slice(0, 5) + '-' + s.slice(5); };
+  var dt = function (d) { return d.split('-').reverse().join('/'); };
+  var sem = function (x) { return String(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase(); };
+  var dif = function (a, b) { var d = a ? (b - a) / a : 0; if (Math.abs(d) < 0.0005) return '<span>0,0%</span>'; return '<span class="' + (d < 0 ? 'bom' : 'ruim') + '">' + (d > 0 ? '+' : '−') + (Math.abs(d) * 100).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%</span>'; };
+  var busca = document.getElementById('sim-busca'), lista = document.getElementById('sim-lista'), info = document.getElementById('sim-info'), det = document.getElementById('sim-det');
+  function filtrar() {
+    var q = busca.value.trim().toUpperCase(), dg = q.replace(/\D/g, ''), qs = sem(q);
+    var r = !q ? P : P.filter(function (p) {
+      return String(p[0]).toUpperCase().indexOf(q) >= 0 || (dg.length >= 3 && (String(p[1]).indexOf(dg) >= 0 || String(p[5]).padStart(8, '0').indexOf(dg) === 0)) || sem(S[p[3]]).indexOf(qs) >= 0 || sem(S[p[6]]).indexOf(qs) >= 0;
+    });
+    info.textContent = r.length.toLocaleString('pt-BR') + ' pedido(s)' + (r.length > 30 ? ', mostrando os 30 mais recentes' : '') + '. Clique em um para ver o cálculo.';
+    lista.innerHTML = r.slice(0, 30).map(function (p) {
+      return '<tr data-i="' + P.indexOf(p) + '"' + (p === sel ? ' class="sel"' : '') + '><td>' + esc(p[0]) + '</td><td>' + esc(p[1]) + '</td><td>' + dt(p[2]) + '</td><td>' + esc(S[p[3]]) + ' (' + esc(p[4]) + ')</td><td>' + cep(p[5]) + '</td><td>' + esc(S[p[6]]) + '</td><td class="n">' + kg.format(p[7]) + ' kg</td><td class="n">' + m(p[8]) + '</td><td class="n">' + m(p[9]) + '</td><td class="n">' + m(p[10]) + '</td><td class="n">' + dif(p[9], p[10]) + '</td></tr>';
+    }).join('');
+  }
+  function mostrar(p) {
+    sel = p;
+    var linhas = p[11].map(function (d) {
+      return '<tr' + (d[3] ? ' class="muted"' : '') + '><td class="parc' + (d[3] ? '' : ' forte') + '">' + esc(S[d[0]]) + '</td><td class="conta">' + esc(S[d[1]]) + '</td><td class="n">' + (d[3] && !d[2] ? '' : m(d[2])) + '</td></tr>';
+    }).join('');
+    var dd = p[10] - p[9];
+    det.innerHTML = '<div class="sim-grade"><div class="sim-caixa"><h3>Pedido ' + esc(p[0] || '') + '</h3><table><tbody>' +
+      [['Nota fiscal', p[1] || '—'], ['Data', dt(p[2])], ['Destino', S[p[3]] + ' (' + p[4] + ') · CEP ' + cep(p[5])], ['Peso', kg.format(p[7]) + ' kg'], ['Valor dos produtos (NF)', m(p[8])]].map(function (r) { return '<tr><td class="muted">' + esc(r[0]) + '</td><td class="n">' + esc(r[1]) + '</td></tr>'; }).join('') +
+      '</tbody></table><h4>Custo atual</h4><div class="sim-atual">' + m(p[9]) + '</div><div class="muted">com ' + esc(S[p[6]]) + '. Cotação registrada no pedido, já com as taxas e impostos cobrados.</div></div>' +
+      '<div class="sim-caixa"><h3>Cálculo pela ' + esc(${JSON.stringify(e.tabela)}) + '</h3><table><thead><tr><th>Parcela</th><th>Como foi calculada</th><th class="n">Valor</th></tr></thead><tbody>' + linhas +
+      '<tr class="tot"><td>Total pela tabela</td><td></td><td class="n">' + m(p[10]) + '</td></tr>' +
+      '<tr class="tot"><td>Diferença para o custo atual</td><td class="conta">' + (dd > 0.004 ? 'a tabela sai mais cara' : dd < -0.004 ? 'a tabela sai mais barata' : 'mesmo valor') + ' (' + dif(p[9], p[10]) + ')</td><td class="n">' + m(dd) + '</td></tr></tbody></table></div></div>';
+    filtrar();
+  }
+  busca.addEventListener('input', filtrar);
+  lista.addEventListener('click', function (ev) { var tr = ev.target.closest('tr[data-i]'); if (tr) mostrar(P[+tr.getAttribute('data-i')]); });
+  filtrar();
+})();
 </script>
 </body>
 </html>
