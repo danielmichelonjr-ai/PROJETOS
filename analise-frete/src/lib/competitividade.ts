@@ -10,6 +10,8 @@ export interface OpcoesEstudo {
   icmsFixo: number | null
   de: string
   ate: string
+  /** Dias úteis de manuseio somados ao prazo da tabela (o prazo cotado da base já vem com o manuseio). */
+  manuseio?: number
 }
 
 export interface Soma {
@@ -252,7 +254,7 @@ export function estudar(base: BasePedidos, tabela: TabelaIntelipost, opcoes: Opc
       linha: tabela.linhas.indexOf(s.linha),
       prazoCot: p[P.prazoCot] ?? null,
       prazoProm: p[P.prazoProm] ?? null,
-      prazoTab: s.prazo > 0 ? s.prazo : null,
+      prazoTab: s.prazo > 0 ? s.prazo + (opcoes.manuseio ?? 0) : null,
       atraso: p[P.atraso] ?? null,
       itens: p[P.itens] ?? 1,
       sku: p[P.sku] != null ? dic.skus?.[p[P.sku]!] ?? '' : '',

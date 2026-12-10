@@ -140,7 +140,7 @@ function destaques(e: Estudo, curto: string, minPedidos: number, apelido: (nome:
   if (e.temPrazoBase && t.ne) {
     out.push(`Hoje, nessas praças, <b>${pctDe(t.noPrazo, t.ne)}</b> dos pedidos entregues chegaram dentro do prazo prometido ao cliente${t.atrasados ? `; os que atrasaram chegaram em média ${diasTxt(atrasoMedio(t))} depois` : ''}.`)
     const p = e.totalPropria
-    if (e.propria.length && p.ne >= 10) out.push(`A própria ${esc(curto)}, nos pedidos que já faz hoje, entregou <b>${pctDe(p.noPrazo, p.ne)}</b> no prazo prometido${p.pc ? `, com prazo cotado médio de ${diasTxt(prazoCotMedio(p))} (a tabela em análise diz ${diasTxt(prazoTabMedio(p))})` : ''}.`)
+    if (e.propria.length && p.ne >= 10) out.push(`A própria ${esc(curto)}, nos pedidos que já faz hoje, entregou <b>${pctDe(p.noPrazo, p.ne)}</b> no prazo prometido${p.pc ? `, com prazo cotado médio de ${diasTxt(prazoCotMedio(p))} (pela tabela em análise, com manuseio, seriam ${diasTxt(prazoTabMedio(p))})` : ''}.`)
   }
   const dias = Math.max(1, (Date.parse(e.opcoes.ate) - Date.parse(e.opcoes.de)) / 864e5 + 1)
   if (d < 0) out.push(`Economia projetada de <b>${moeda0(((t.atual - t.sim) / dias) * 30)}</b> por mês, mantendo o volume e o perfil dos pedidos do período.`)
@@ -363,7 +363,7 @@ ${
 
 ${
   e.temPrazoBase || e.temPrazoTabela
-    ? `<section class="card"><h2>Prazo de entrega</h2><p class="desc">Em dias úteis. Prazo cotado hoje: o que a transportadora atual cotou em cada pedido. Prazo ${esc(curto)}: o da faixa de CEP da tabela nos mesmos pedidos. Entregues no prazo: pedidos já entregues até a data prometida ao cliente.</p>
+    ? `<section class="card"><h2>Prazo de entrega</h2><p class="desc">Em dias úteis. Prazo cotado hoje: o que foi cotado em cada pedido, já com o manuseio. Prazo ${esc(curto)}: o da faixa de CEP da tabela + ${e.opcoes.manuseio ?? 0} dia(s) útil(eis) de manuseio, nos mesmos pedidos. Entregues no prazo: pedidos já entregues até a data prometida ao cliente.</p>
 <div class="kpis kpis-card">${
         e.temPrazoTabela
           ? `<div class="kpi"><div class="r">Prazo médio cotado hoje</div><div class="v">${diasC(prazoCotMedio(t))}</div><div class="s">dias úteis</div></div>
@@ -389,7 +389,7 @@ ${e.porUf.length > 1 ? `<h4>Por estado</h4>${tabelaPrazos(e, e.porUf.map((u) => 
         e.transportadoras.filter((p) => p.n >= 5).slice(0, 15).map((p) => ({ rotulo: apelido(p.nome), s: p })),
         curto,
       )}
-${e.temPrazoTabela ? '<p class="desc" style="margin-top:10px">A comparação considera que o prazo cotado registrado no pedido é o da transportadora, sem dias de manuseio somados.</p>' : ''}</section>`
+${e.temPrazoTabela ? `<p class="desc" style="margin-top:10px">O prazo cotado registrado no pedido já inclui o manuseio; por isso a tabela foi comparada com ${e.opcoes.manuseio ?? 0} dia(s) útil(eis) de manuseio somados.</p>` : ''}</section>`
     : ''
 }
 
@@ -510,7 +510,7 @@ document.querySelectorAll('.abas button').forEach(function (b) {
     }).join('');
     var dd = p[10] - p[9];
     det.innerHTML = '<div class="sim-grade"><div class="sim-caixa"><h3>Pedido ' + esc(p[0] || '') + '</h3><table><tbody>' +
-      [['Nota fiscal', p[1] || '—'], ['Data', dt(p[2])], ['Destino', S[p[3]] + ' (' + p[4] + ') · CEP ' + cep(p[5])], ['Peso', kg.format(p[7]) + ' kg'], ['Valor dos produtos (NF)', m(p[8])]].concat(p[12] != null ? [['Prazo cotado hoje', p[12] + ' dia(s) úteis']] : [], p[13] != null ? [['Prazo pela tabela', p[13] + ' dia(s) úteis']] : [], p[14] != null ? [['Prazo prometido ao cliente', p[14] + ' dia(s) úteis']] : [], p[14] != null ? [['Entrega hoje', p[15] == null ? 'ainda não entregue' : p[15] > 0 ? p[15] + ' dia(s) úteis de atraso' : p[15] < 0 ? -p[15] + ' dia(s) úteis antes do prometido' : 'no dia prometido']] : []).map(function (r) { return '<tr><td class="muted">' + esc(r[0]) + '</td><td class="n">' + esc(r[1]) + '</td></tr>'; }).join('') +
+      [['Nota fiscal', p[1] || '—'], ['Data', dt(p[2])], ['Destino', S[p[3]] + ' (' + p[4] + ') · CEP ' + cep(p[5])], ['Peso', kg.format(p[7]) + ' kg'], ['Valor dos produtos (NF)', m(p[8])]].concat(p[12] != null ? [['Prazo cotado hoje', p[12] + ' dia(s) úteis']] : [], p[13] != null ? [['Prazo pela tabela + manuseio', p[13] + ' dia(s) úteis']] : [], p[14] != null ? [['Prazo prometido ao cliente', p[14] + ' dia(s) úteis']] : [], p[14] != null ? [['Entrega hoje', p[15] == null ? 'ainda não entregue' : p[15] > 0 ? p[15] + ' dia(s) úteis de atraso' : p[15] < 0 ? -p[15] + ' dia(s) úteis antes do prometido' : 'no dia prometido']] : []).map(function (r) { return '<tr><td class="muted">' + esc(r[0]) + '</td><td class="n">' + esc(r[1]) + '</td></tr>'; }).join('') +
       '</tbody></table><h4>Custo atual</h4><div class="sim-atual">' + m(p[9]) + '</div><div class="muted">com ' + esc(S[p[6]]) + '. Cotação registrada no pedido, já com as taxas e impostos cobrados.</div></div>' +
       '<div class="sim-caixa"><h3>Cálculo pela ' + esc(${JSON.stringify(e.tabela)}) + '</h3><table><thead><tr><th>Parcela</th><th>Como foi calculada</th><th class="n">Valor</th></tr></thead><tbody>' + linhas +
       '<tr class="tot"><td>Total pela tabela</td><td></td><td class="n">' + m(p[10]) + '</td></tr>' +
