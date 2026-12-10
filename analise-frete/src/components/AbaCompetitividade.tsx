@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { FAIXAS_PESO, acumular, soma, atrasoMedio, difPrazo, pctNoPrazo, prazoCotMedio, prazoTabMedio, ROTULO_CLASSE, classe, dif, estudar, type PedidoEstudo, melhorAtual, mesmaTransportadora, nomeCurto, rotuloFaixa, topCidadesPorUf, type Estudo, type OpcoesEstudo, type PorCidade, type Soma } from '../lib/competitividade'
+import { FAIXAS_PESO, acumular, soma, faixasDoEstado, atrasoMedio, difPrazo, pctNoPrazo, prazoCotMedio, prazoTabMedio, ROTULO_CLASSE, classe, dif, estudar, type PedidoEstudo, melhorAtual, mesmaTransportadora, nomeCurto, rotuloFaixa, topCidadesPorUf, type Estudo, type OpcoesEstudo, type PorCidade, type Soma } from '../lib/competitividade'
 import { modoDemo, renomearTabelaCompetitividade, salvarBasePedidos, salvarTabelaCompetitividade, ultimaBasePedidos, ultimaTabelaCompetitividade, usuarioAtual, type InfoBasePedidos } from '../lib/dados'
 import { data, dataHora, moeda, num } from '../lib/formato'
 import { P, type BasePedidos } from '../lib/pedidosBase'
@@ -422,7 +422,10 @@ function Resultado({
   const ruins = [...elegiveis].filter((c) => dif(c) >= 0).sort((a, b) => dif(b) - dif(a)).slice(0, 10)
   const top = tops.get(ufSel) ?? []
   const transp = e.transportadoras
-  const principais = transp.slice(0, 6)
+  const [ufPeso, setUfPeso] = useState('')
+  const ufPesoSel = e.porUf.some((u) => u.uf === ufPeso) ? ufPeso : ''
+  const peso = useMemo(() => faixasDoEstado(e, ufPesoSel), [e, ufPesoSel])
+  const principais = peso.transportadoras.slice(0, 6)
 
   const [gerando, setGerando] = useState(false)
   async function gerarHtml() {
@@ -722,7 +725,20 @@ function Resultado({
         </p>
         <TabelaSomas linhas={transp.map((x) => ({ chave: x.nome, rotulo: nomeCurto(x.nome), titulo: x.nome, marca: e.propria.includes(x.nome) ? 'já ganha o frete' : undefined, s: x }))} total={t} nomeTabela={curto} />
 
-        <h3 style={{ marginTop: 22 }}>Custo médio por faixa de peso · {curto} × principais transportadoras</h3>
+        <div className="linha" style={{ justifyContent: 'space-between', alignItems: 'center', marginTop: 22 }}>
+          <h3 style={{ margin: 0 }}>
+            Custo médio por faixa de peso · {curto} × principais transportadoras{ufPesoSel ? ` · ${ufPesoSel}` : ''}
+          </h3>
+          {e.porUf.length > 1 && (
+            <div className="alternar">
+              {[{ uf: '', n: t.n }, ...e.porUf].map((u) => (
+                <button key={u.uf || 'todos'} className={u.uf === ufPesoSel ? 'ativo' : ''} onClick={() => setUfPeso(u.uf)}>
+                  {u.uf || 'Todos'} · {num(u.n)}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <div className="tabela-wrap">
           <table>
             <thead>
@@ -741,7 +757,7 @@ function Resultado({
               </tr>
             </thead>
             <tbody>
-              {e.faixas.map((f, i) =>
+              {peso.faixas.map((f, i) =>
                 f.n ? (
                   <tr key={i}>
                     <td>{rotuloFaixa(i)}</td>

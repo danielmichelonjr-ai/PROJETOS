@@ -1,7 +1,7 @@
 // Relatório do estudo de competitividade em um arquivo HTML único, para enviar por e-mail ou Teams.
 // Tudo fica dentro do arquivo (estilos, logo, dados): abre em qualquer navegador, sem login nem internet.
 import { aliquotaIcms, simularFrete, type TabelaIntelipost } from './tabelaIntelipost'
-import { FAIXAS_PESO, acumular, soma, atrasoMedio, difPrazo, prazoCotMedio, prazoTabMedio, ROTULO_CLASSE, classe, dif, melhorAtual, rotuloFaixa, topCidadesPorUf, type Classe, type Estudo, type PorCidade, type Soma } from './competitividade'
+import { FAIXAS_PESO, acumular, soma, faixasDoEstado, atrasoMedio, difPrazo, prazoCotMedio, prazoTabMedio, ROTULO_CLASSE, classe, dif, melhorAtual, rotuloFaixa, topCidadesPorUf, type Classe, type Estudo, type PorCidade, type Soma } from './competitividade'
 
 export interface ExtrasRelatorio {
   /** Cidades com menos pedidos que isso ficam fora das listas de "muito bem" e "precisa melhorar". */
@@ -227,7 +227,49 @@ export function htmlEstudo(e: Estudo, x: ExtrasRelatorio): string {
 </div>`
   }
 
-  const faixasPeso = e.faixas.map((f, i) => ({ f, i })).filter(({ f }) => f.n > 0)
+  /** Por faixa de peso, com abas por estado quando há mais de um. */
+  const painelPeso = (g: ReturnType<typeof faixasDoEstado>) => {
+    const faixasPeso = g.faixas.map((f, i) => ({ f, i })).filter(({ f }) => f.n > 0)
+    const pr = g.transportadoras.slice(0, 4)
+    return `<div class="tw"><table>
+<thead><tr><th>Faixa de peso</th><th class="n">Pedidos</th><th class="n">% dos pedidos</th><th class="n">Custo médio atual</th><th class="n">Custo médio ${esc(curto)}</th><th class="n">Diferença</th><th class="barcol"></th><th class="n">Pedidos mais baratos</th></tr></thead>
+<tbody>${faixasPeso
+    .map(
+      ({ f, i }) =>
+        `<tr><td>${rotuloFaixa(i)}</td><td class="n">${num(f.n)}</td><td class="n">${pctDe(f.n, g.total.n)}</td><td class="n">${moeda(media(f.atual, f.n))}</td><td class="n">${moeda(media(f.sim, f.n))}</td><td class="n">${difCel(f)}</td><td class="barcol">${barra(dif(f))}</td><td class="n">${pctDe(f.ganha, f.n)}</td></tr>`,
+    )
+    .join('')}</tbody></table></div>
+${
+  pr.length > 1
+    ? `<h4>Custo médio por faixa · ${esc(curto)} × principais transportadoras atuais</h4>
+<div class="tw"><table class="calor">
+<thead><tr><th>Faixa de peso</th><th class="n">${esc(curto)}</th>${pr.map((p) => `<th class="n">${esc(apelido(p.nome))}${e.propria.includes(p.nome) ? '<br><span class="chip c-muito">já ganha o frete</span>' : ''}</th>`).join('')}</tr></thead>
+<tbody>${faixasPeso
+        .map(
+          ({ i }) =>
+            `<tr><td>${rotuloFaixa(i)}</td><td class="n"><b>${moeda(media(g.faixas[i].sim, g.faixas[i].n))}</b></td>${pr
+              .map((p) => {
+                const g = p.faixas[i]
+                return g.n
+                  ? `<td class="n" style="${calor(-dif(g), g.n)}" title="${esc(curto)} cobraria ${moeda(media(g.sim, g.n))} nesses pedidos">${moeda(media(g.atual, g.n))}<small>${num(g.n)} ped. · ${esc(curto)} ${sinal(dif(g))}</small></td>`
+                  : '<td class="n muted">—</td>'
+              })
+              .join('')}</tr>`,
+        )
+        .join('')}</tbody></table></div>
+<p class="legenda">Nas transportadoras atuais, verde indica que ela custa menos que a ${esc(curto)} nos mesmos pedidos da faixa; vermelho, que custa mais.</p>`
+    : ''
+}`
+  }
+  const pesoPorEstado = () => {
+    const grupos = [{ uf: '', rot: 'Todos' }, ...(e.porUf.length > 1 ? e.porUf.map((u) => ({ uf: u.uf, rot: u.uf })) : [])]
+    if (grupos.length === 1) return painelPeso(faixasDoEstado(e, ''))
+    return `<div class="abas" role="group" aria-label="Estado">${grupos
+      .map((x, i) => `<button type="button" data-uf="peso-${esc(x.uf || 'todos')}" aria-pressed="${i === 0}">${esc(x.rot)} · ${num(x.uf ? e.porUf.find((u) => u.uf === x.uf)!.n : t.n)}</button>`)
+      .join('')}</div>${grupos
+      .map((x, i) => `<div class="painel" data-uf="peso-${esc(x.uf || 'todos')}"${i ? ' hidden' : ''}><p class="so-print"><b>${esc(x.rot)}</b></p>${painelPeso(faixasDoEstado(e, x.uf))}</div>`)
+      .join('')}`
+  }
 
   return `<!doctype html>
 <html lang="pt-BR">
@@ -399,36 +441,8 @@ ${e.temPrazoTabela ? `<p class="desc" style="margin-top:10px">O prazo cotado reg
 </div>
 <p class="muted" style="margin:-8px 0 18px;font-size:12px">As 10 maiores diferenças entre as cidades com ${x.minPedidos} ou mais pedidos no período. Valores em custo médio por pedido.</p>
 
-<section class="card"><h2>Por faixa de peso</h2><p class="desc">Custo médio por pedido em cada faixa de peso dos itens.</p>
-<div class="tw"><table>
-<thead><tr><th>Faixa de peso</th><th class="n">Pedidos</th><th class="n">% dos pedidos</th><th class="n">Custo médio atual</th><th class="n">Custo médio ${esc(curto)}</th><th class="n">Diferença</th><th class="barcol"></th><th class="n">Pedidos mais baratos</th></tr></thead>
-<tbody>${faixasPeso
-    .map(
-      ({ f, i }) =>
-        `<tr><td>${rotuloFaixa(i)}</td><td class="n">${num(f.n)}</td><td class="n">${pctDe(f.n, t.n)}</td><td class="n">${moeda(media(f.atual, f.n))}</td><td class="n">${moeda(media(f.sim, f.n))}</td><td class="n">${difCel(f)}</td><td class="barcol">${barra(dif(f))}</td><td class="n">${pctDe(f.ganha, f.n)}</td></tr>`,
-    )
-    .join('')}</tbody></table></div>
-${
-  principais.length > 1
-    ? `<h4>Custo médio por faixa · ${esc(curto)} × principais transportadoras atuais</h4>
-<div class="tw"><table class="calor">
-<thead><tr><th>Faixa de peso</th><th class="n">${esc(curto)}</th>${principais.map((p) => `<th class="n">${esc(apelido(p.nome))}${e.propria.includes(p.nome) ? '<br><span class="chip c-muito">já ganha o frete</span>' : ''}</th>`).join('')}</tr></thead>
-<tbody>${faixasPeso
-        .map(
-          ({ i }) =>
-            `<tr><td>${rotuloFaixa(i)}</td><td class="n"><b>${moeda(media(e.faixas[i].sim, e.faixas[i].n))}</b></td>${principais
-              .map((p) => {
-                const g = p.faixas[i]
-                return g.n
-                  ? `<td class="n" style="${calor(-dif(g), g.n)}" title="${esc(curto)} cobraria ${moeda(media(g.sim, g.n))} nesses pedidos">${moeda(media(g.atual, g.n))}<small>${num(g.n)} ped. · ${esc(curto)} ${sinal(dif(g))}</small></td>`
-                  : '<td class="n muted">—</td>'
-              })
-              .join('')}</tr>`,
-        )
-        .join('')}</tbody></table></div>
-<p class="legenda">Nas transportadoras atuais, verde indica que ela custa menos que a ${esc(curto)} nos mesmos pedidos da faixa; vermelho, que custa mais.</p>`
-    : ''
-}
+<section class="card"><h2>Por faixa de peso</h2><p class="desc">Custo médio por pedido em cada faixa de peso dos itens${e.porUf.length > 1 ? ', no total e em cada estado' : ''}.</p>
+${pesoPorEstado()}
 </section>
 
 <section class="card"><h2>Transportadoras atuais nas mesmas praças</h2><p class="desc">O que cada transportadora atual custou, comparado com o que a ${esc(curto)} cobraria pelos mesmos pedidos. Para preservar os parceiros, os nomes aparecem como Parceiro 1, Parceiro 2… (do maior para o menor volume de pedidos).</p>
@@ -476,8 +490,9 @@ ${
 <script>
 document.querySelectorAll('.abas button').forEach(function (b) {
   b.addEventListener('click', function () {
-    document.querySelectorAll('.abas button').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
-    document.querySelectorAll('.painel').forEach(function (p) { p.hidden = p.getAttribute('data-uf') !== b.getAttribute('data-uf'); });
+    var sec = b.closest('section');
+    sec.querySelectorAll('.abas button').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+    sec.querySelectorAll('.painel').forEach(function (p) { p.hidden = p.getAttribute('data-uf') !== b.getAttribute('data-uf'); });
   });
 });
 (function () {

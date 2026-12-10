@@ -320,6 +320,23 @@ export function estudar(base: BasePedidos, tabela: TabelaIntelipost, opcoes: Opc
   }
 }
 
+/** Faixas de peso de um estado (ou de todos, com uf vazio): total por faixa e por transportadora atual, das que mais têm pedidos. */
+export function faixasDoEstado(e: Estudo, uf: string) {
+  const faixas = FAIXAS_PESO.map(soma)
+  const porTransp = new Map<string, Soma & { nome: string; faixas: Soma[] }>()
+  const total = soma()
+  for (const p of e.pedidos) {
+    if (uf && p.uf !== uf) continue
+    somar(total, p)
+    somar(faixas[p.faixa], p)
+    if (!porTransp.has(p.transp)) porTransp.set(p.transp, { ...soma(), nome: p.transp, faixas: FAIXAS_PESO.map(soma) })
+    const t = porTransp.get(p.transp)!
+    somar(t, p)
+    somar(t.faixas[p.faixa], p)
+  }
+  return { total, faixas, transportadoras: [...porTransp.values()].sort((a, b) => b.n - a.n) }
+}
+
 /** As N cidades com mais pedidos de cada UF. */
 export function topCidadesPorUf(e: Estudo, n = 20): Map<string, PorCidade[]> {
   const m = new Map<string, PorCidade[]>()
