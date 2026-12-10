@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { FAIXAS_PESO, ROTULO_CLASSE, classe, dif, estudar, type PedidoEstudo, melhorAtual, mesmaTransportadora, nomeCurto, rotuloFaixa, topCidadesPorUf, type Estudo, type OpcoesEstudo, type PorCidade, type Soma } from '../lib/competitividade'
+import { FAIXAS_PESO, acumular, soma, atrasoMedio, difPrazo, pctNoPrazo, prazoCotMedio, prazoTabMedio, ROTULO_CLASSE, classe, dif, estudar, type PedidoEstudo, melhorAtual, mesmaTransportadora, nomeCurto, rotuloFaixa, topCidadesPorUf, type Estudo, type OpcoesEstudo, type PorCidade, type Soma } from '../lib/competitividade'
 import { modoDemo, renomearTabelaCompetitividade, salvarBasePedidos, salvarTabelaCompetitividade, ultimaBasePedidos, ultimaTabelaCompetitividade, usuarioAtual, type InfoBasePedidos } from '../lib/dados'
 import { data, dataHora, moeda, num } from '../lib/formato'
 import { P, type BasePedidos } from '../lib/pedidosBase'
@@ -476,9 +476,33 @@ function Resultado({
       { nome: 'Faixas de CEP', cabecalho: ['CEP inicial', 'CEP final', 'Cidade na tabela', ...cabSoma], linhas: e.faixasCep.map((f) => [cepTxt(f.cepi), cepTxt(f.cepf), f.cidade, ...linhaSoma(f)]) },
       {
         nome: 'Pedidos',
-        cabecalho: ['Pedido', 'Nota', 'Data', 'Cidade', 'UF', 'CEP', 'Transportadora atual', 'Peso (kg)', 'Valor produtos', 'Frete cobrado', 'Custo atual', `Custo ${e.tabela}`, 'Diferença (R$)', 'Diferença (%)'],
-        linhas: e.pedidos.map((p) => [p.pedido, p.nota, p.dia, p.cidade, p.uf, cepTxt(p.cep), p.transp, p.peso, p.valor, p.cobrado, p.atual, p.sim, r2(p.sim - p.atual), pctNum(dif(p))]),
+        cabecalho: [
+          'Pedido', 'Nota', 'Data', 'Cidade', 'UF', 'CEP', 'Transportadora atual', 'Peso (kg)', 'Valor produtos', 'Frete cobrado', 'Custo atual', `Custo ${e.tabela}`, 'Diferença (R$)', 'Diferença (%)',
+          ...(e.temPrazoBase || e.temPrazoTabela ? ['Itens', 'SKU', 'Prazo cotado hoje (d.u.)', `Prazo ${e.tabela} (d.u.)`, 'Diferença de prazo (d.u.)', 'Prazo prometido (d.u.)', 'Atraso vs prometido (d.u.)'] : []),
+        ],
+        linhas: e.pedidos.map((p) => [
+          p.pedido, p.nota, p.dia, p.cidade, p.uf, cepTxt(p.cep), p.transp, p.peso, p.valor, p.cobrado, p.atual, p.sim, r2(p.sim - p.atual), pctNum(dif(p)),
+          ...(e.temPrazoBase || e.temPrazoTabela
+            ? [p.itens, p.sku, p.prazoCot, p.prazoTab, p.prazoCot != null && p.prazoTab != null ? p.prazoTab - p.prazoCot : null, p.prazoProm, p.atraso]
+            : []),
+        ]),
       },
+      ...(e.temPrazoBase || e.temPrazoTabela
+        ? [
+            {
+              nome: 'Prazo',
+              cabecalho: ['Grupo', 'Nome', 'Pedidos', 'Prazo cotado hoje (d.u.)', `Prazo ${e.tabela} (d.u.)`, 'Diferença (d.u.)', '% igual ou mais rápida', 'Entregues', '% entregues no prazo prometido', 'Atrasados', 'Atraso médio dos atrasados (d.u.)'],
+              linhas: [
+                ['Total', 'Total', t] as const,
+                ...e.porUf.map((u) => ['UF', u.uf, u] as const),
+                ...transp.map((x) => ['Transportadora atual', x.nome, x] as const),
+              ].map(([g, n, s]) => [
+                g, n, s.n, s.pc ? r2(prazoCotMedio(s)) : null, s.pc ? r2(prazoTabMedio(s)) : null, s.pc ? r2(difPrazo(s)) : null, s.pc ? pctNum((s.rapida + s.igual) / s.pc) : null,
+                s.ne, s.ne ? pctNum(pctNoPrazo(s)) : null, s.atrasados, s.atrasados ? r2(atrasoMedio(s)) : null,
+              ] as Celula[]),
+            },
+          ]
+        : []),
     ])
   }
 
@@ -545,6 +569,9 @@ function Resultado({
           tabela que saíram de outras origens. O custo atual é a cotação do transportador registrada no pedido; o da tabela usa o peso dos itens (sem cubagem).
         </p>
       </div>
+
+      {(e.temPrazoBase || e.temPrazoTabela) && <CardPrazo e={e} curto={curto} />}
+      <CardOutros e={e} curto={curto} />
 
       {e.porUf.length > 1 && (
         <div className="card">
@@ -845,6 +872,13 @@ function Simulador({ e, tabela }: { e: Estudo; tabela: TabelaIntelipost }) {
                   ['Peso', `${num(sel.peso)} kg`],
                   ['Valor dos produtos (NF)', moeda(sel.valor)],
                   ['Frete cobrado do cliente', moeda(sel.cobrado)],
+                  ...(sel.itens > 1 || sel.sku ? [['Itens · SKU', `${sel.itens} · ${sel.sku || '—'}`]] : []),
+                  ...(sel.prazoCot != null ? [['Prazo cotado hoje', `${sel.prazoCot} dia(s) úteis`]] : []),
+                  ...(sel.prazoTab != null ? [[`Prazo ${nomeCurto(e.tabela)}`, `${sel.prazoTab} dia(s) úteis`]] : []),
+                  ...(sel.prazoProm != null ? [['Prazo prometido ao cliente', `${sel.prazoProm} dia(s) úteis`]] : []),
+                  ...(sel.prazoProm != null
+                    ? [['Entrega', sel.atraso == null ? 'ainda não entregue' : sel.atraso > 0 ? `${sel.atraso} dia(s) úteis de atraso` : sel.atraso < 0 ? `${-sel.atraso} dia(s) úteis antes do prometido` : 'no dia prometido']]
+                    : []),
                 ].map(([a, b]) => (
                   <tr key={a}>
                     <td className="suave">{a}</td>
@@ -902,6 +936,191 @@ function Simulador({ e, tabela }: { e: Estudo; tabela: TabelaIntelipost }) {
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+const dias = (x: number) => `${x.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} d.u.`
+const difDias = (x: number) => (Math.abs(x) < 0.05 ? '0,0 d.u.' : `${x > 0 ? '+' : '−'}${dias(Math.abs(x))}`)
+
+/** Prazo: o que a tabela promete contra o prazo cotado hoje, e como as transportadoras atuais cumprem o prometido ao cliente. */
+function CardPrazo({ e, curto }: { e: Estudo; curto: string }) {
+  const t = e.total
+  const dp = difPrazo(t)
+  const linhas = (xs: { rotulo: string; marca?: string; s: Soma }[]) =>
+    xs.map(({ rotulo, marca, s }) => (
+      <tr key={rotulo}>
+        <td>
+          {rotulo}
+          {marca && <span className="chip alerta" style={{ marginLeft: 6 }}>{marca}</span>}
+        </td>
+        <td className="num">{num(s.n)}</td>
+        {e.temPrazoTabela && <td className="num">{s.pc ? dias(prazoCotMedio(s)) : '—'}</td>}
+        {e.temPrazoTabela && <td className="num">{s.pc ? dias(prazoTabMedio(s)) : '—'}</td>}
+        {e.temPrazoTabela && (
+          <td className="num" style={{ color: difPrazo(s) < -0.05 ? 'var(--verde)' : difPrazo(s) > 0.05 ? 'var(--vermelho)' : undefined, fontWeight: 600 }}>{s.pc ? difDias(difPrazo(s)) : '—'}</td>
+        )}
+        {e.temPrazoTabela && <td className="num">{s.pc ? pctDe(s.rapida + s.igual, s.pc) : '—'}</td>}
+        {e.temPrazoBase && <td className="num">{s.ne ? pctDe(s.noPrazo, s.ne) : '—'}</td>}
+        {e.temPrazoBase && <td className="num">{s.atrasados ? dias(atrasoMedio(s)) : '—'}</td>}
+      </tr>
+    ))
+  const cab = (primeira: string) => (
+    <tr>
+      <th>{primeira}</th>
+      <th className="num">Pedidos</th>
+      {e.temPrazoTabela && <th className="num">Prazo cotado hoje</th>}
+      {e.temPrazoTabela && <th className="num">Prazo {curto}</th>}
+      {e.temPrazoTabela && <th className="num">Diferença</th>}
+      {e.temPrazoTabela && <th className="num">{curto} igual ou mais rápida</th>}
+      {e.temPrazoBase && <th className="num">Entregues no prazo prometido (hoje)</th>}
+      {e.temPrazoBase && <th className="num">Atraso médio dos atrasados</th>}
+    </tr>
+  )
+  const transp = e.transportadoras.filter((x) => x.n >= 5).slice(0, 15)
+  return (
+    <div className="card">
+      <h3>Prazo de entrega</h3>
+      <p className="suave" style={{ marginTop: -6 }}>
+        Em dias úteis. Prazo cotado hoje: o que a transportadora atual cotou em cada pedido. Prazo {curto}: o da faixa de CEP da tabela nos mesmos pedidos. No prazo prometido: pedidos já
+        entregues até a data prometida ao cliente.
+      </p>
+      <div className="kpis">
+        {e.temPrazoTabela && (
+          <>
+            <div className="kpi">
+              <div className="rotulo">Prazo médio cotado hoje</div>
+              <div className="valor">{dias(prazoCotMedio(t))}</div>
+              <div className="suave">nos {num(t.pc)} pedidos comparados</div>
+            </div>
+            <div className="kpi">
+              <div className="rotulo">Prazo médio {curto}</div>
+              <div className="valor destaque">{dias(prazoTabMedio(t))}</div>
+              <div className="suave" style={{ color: dp < -0.05 ? 'var(--verde)' : dp > 0.05 ? 'var(--vermelho)' : undefined }}>
+                {difDias(dp)} {dp < -0.05 ? '(mais rápida)' : dp > 0.05 ? '(mais lenta)' : ''}
+              </div>
+            </div>
+            <div className="kpi">
+              <div className="rotulo">Igual ou mais rápida</div>
+              <div className="valor">{pctDe(t.rapida + t.igual, t.pc)}</div>
+              <div className="suave">
+                mais rápida em {num(t.rapida)}, igual em {num(t.igual)}
+              </div>
+            </div>
+          </>
+        )}
+        {e.temPrazoBase && (
+          <>
+            <div className="kpi">
+              <div className="rotulo">Entregues no prazo hoje</div>
+              <div className="valor">{t.ne ? pctDe(t.noPrazo, t.ne) : '—'}</div>
+              <div className="suave">
+                {num(t.ne)} entregues · {num(t.atrasados)} atrasaram{t.atrasados ? ` (${dias(atrasoMedio(t))} em média)` : ''}
+              </div>
+            </div>
+            {e.propria.length > 0 && e.totalPropria.ne > 0 && (
+              <div className="kpi">
+                <div className="rotulo">{curto} hoje, no prazo</div>
+                <div className="valor">{pctDe(e.totalPropria.noPrazo, e.totalPropria.ne)}</div>
+                <div className="suave">nos {num(e.totalPropria.ne)} pedidos que ela já entregou</div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+      {e.temPrazoTabela && (
+        <>
+          <h4>Custo × prazo, pedido a pedido</h4>
+          <div className="kpis">
+            {[
+              ['Mais barata e igual ou mais rápida', t.quad[0], 'var(--verde)'],
+              ['Mais barata, porém mais lenta', t.quad[1], 'var(--amarelo)'],
+              ['Mais cara, porém igual ou mais rápida', t.quad[2], 'var(--amarelo)'],
+              ['Mais cara e mais lenta', t.quad[3], 'var(--vermelho)'],
+            ].map(([r, v, c]) => (
+              <div className="kpi" key={r as string} style={{ borderLeft: `4px solid ${c}` }}>
+                <div className="rotulo">{r}</div>
+                <div className="valor">{pctDe(v as number, t.pc)}</div>
+                <div className="suave">{num(v as number)} pedidos</div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+      {e.porUf.length > 1 && (
+        <>
+          <h4>Por estado</h4>
+          <div className="tabela-wrap">
+            <table>
+              <thead>{cab('UF')}</thead>
+              <tbody>{linhas(e.porUf.map((u) => ({ rotulo: u.uf, s: u })))}</tbody>
+            </table>
+          </div>
+        </>
+      )}
+      <h4>Por transportadora atual</h4>
+      <div className="tabela-wrap">
+        <table>
+          <thead>{cab('Transportadora atual')}</thead>
+          <tbody>{linhas(transp.map((x) => ({ rotulo: x.nome, marca: e.propria.includes(x.nome) ? 'ela mesma' : undefined, s: x })))}</tbody>
+        </table>
+      </div>
+      <p className="suave">
+        {e.temPrazoTabela
+          ? 'A comparação de prazo considera que o prazo cotado registrado no pedido é o da transportadora, sem dias de manuseio somados (os dias de manuseio aparecem no prazo prometido ao cliente).'
+          : 'A tabela não informa prazo (coluna PRAZO), então só aparece a pontualidade das transportadoras atuais.'}
+        {!e.temPrazoBase && ' Para ver a pontualidade das transportadoras atuais, envie a base no formato "frete x pedido".'}
+      </p>
+    </div>
+  )
+}
+
+/** Outros pontos: o frete cobrado cobre o custo? Pedidos com mais de um item. */
+function CardOutros({ e, curto }: { e: Estudo; curto: string }) {
+  const comCobrado = e.pedidos.filter((p) => p.cobrado > 0)
+  if (!comCobrado.length) return null
+  const naoCobreHoje = comCobrado.filter((p) => p.atual > p.cobrado).length
+  const naoCobreTab = comCobrado.filter((p) => p.sim > p.cobrado).length
+  const cobrado = comCobrado.reduce((a, p) => a + p.cobrado, 0)
+  const atual = comCobrado.reduce((a, p) => a + p.atual, 0)
+  const sim = comCobrado.reduce((a, p) => a + p.sim, 0)
+  const m = e.multiItens
+  return (
+    <div className="card">
+      <h3>Frete cobrado do cliente</h3>
+      <p className="suave" style={{ marginTop: -6 }}>
+        Só na tela e no Excel (não vai para o relatório HTML). Compara o frete cobrado em cada pedido com o custo de hoje e com o custo da {curto}.
+      </p>
+      <div className="kpis">
+        <div className="kpi">
+          <div className="rotulo">Frete cobrado médio</div>
+          <div className="valor">{moeda(media(cobrado, comCobrado.length))}</div>
+          <div className="suave">{num(comCobrado.length)} pedidos com frete cobrado</div>
+        </div>
+        <div className="kpi">
+          <div className="rotulo">Custo acima do cobrado hoje</div>
+          <div className="valor">{pctDe(naoCobreHoje, comCobrado.length)}</div>
+          <div className="suave">
+            {num(naoCobreHoje)} pedidos · saldo {moeda(cobrado - atual)}
+          </div>
+        </div>
+        <div className="kpi">
+          <div className="rotulo">Custo acima do cobrado com a {curto}</div>
+          <div className="valor destaque">{pctDe(naoCobreTab, comCobrado.length)}</div>
+          <div className="suave">
+            {num(naoCobreTab)} pedidos · saldo {moeda(cobrado - sim)}
+          </div>
+        </div>
+        {m.n > 0 && (
+          <div className="kpi">
+            <div className="rotulo">Pedidos com 2 itens ou mais</div>
+            <div className="valor">{num(m.n)}</div>
+            <div className="suave">
+              {curto} <Dif s={m} /> sobre o custo atual neles
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   )
 }
@@ -990,15 +1209,11 @@ function TabelaSomas({ linhas, total, nomeTabela }: { linhas: { chave: string; r
 }
 
 function somarFaixas(cidades: PorCidade[]): Soma[] {
-  return FAIXAS_PESO.map((_, i) =>
-    cidades.reduce<Soma>(
-      (s, c) => {
-        const f = c.faixas[i]
-        return { n: s.n + f.n, atual: s.atual + f.atual, sim: s.sim + f.sim, valor: s.valor + f.valor, cobrado: s.cobrado + f.cobrado, peso: s.peso + f.peso, ganha: s.ganha + f.ganha }
-      },
-      { n: 0, atual: 0, sim: 0, valor: 0, cobrado: 0, peso: 0, ganha: 0 },
-    ),
-  )
+  return FAIXAS_PESO.map((_, i) => {
+    const s = soma()
+    for (const c of cidades) acumular(s, c.faixas[i])
+    return s
+  })
 }
 
 const r2 = (x: number) => Math.round(x * 100) / 100
