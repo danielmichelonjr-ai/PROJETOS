@@ -80,12 +80,13 @@ const calor = (d: number, n: number) => {
 // O que foi carregado continua disponível ao trocar de aba e voltar: a base fica na memória da página
 // e a última tabela também fica guardada neste navegador.
 const CHAVE_TABELA = 'competitividade-ultima-tabela'
-const memoria: { base: BasePedidos | null; info: InfoBasePedidos | null; tabela: TabelaIntelipost | null; infoTabela: string; origem: string; de: string; ate: string } = {
+const memoria: { base: BasePedidos | null; info: InfoBasePedidos | null; tabela: TabelaIntelipost | null; infoTabela: string; origem: string; de: string; ate: string; manuseio: string } = {
   base: null,
   info: null,
   tabela: lerTabelaGuardada(),
   infoTabela: '',
   origem: '',
+  manuseio: '3',
   de: '',
   ate: '',
 }
@@ -118,6 +119,7 @@ export default function AbaCompetitividade({ irParaImportacao }: { irParaImporta
   const [ufOrigem, setUfOrigem] = useState('SP')
   const [icmsModo, setIcmsModo] = useState<'regra' | 'fixo'>('regra')
   const [icmsFixo, setIcmsFixo] = useState('12')
+  const [manuseio, setManuseio] = useState(memoria.manuseio)
   const [de, setDe] = useState(memoria.de)
   const [ate, setAte] = useState(memoria.ate)
   const [ufTop, setUfTop] = useState('')
@@ -138,8 +140,8 @@ export default function AbaCompetitividade({ irParaImportacao }: { irParaImporta
   }
 
   useEffect(() => {
-    Object.assign(memoria, { base, info, tabela, infoTabela, origem, de, ate })
-  }, [base, info, tabela, infoTabela, origem, de, ate])
+    Object.assign(memoria, { base, info, tabela, infoTabela, origem, de, ate, manuseio })
+  }, [base, info, tabela, infoTabela, origem, de, ate, manuseio])
 
   // A última tabela enviada por qualquer pessoa da equipe vale para todos.
   useEffect(() => {
@@ -192,11 +194,11 @@ export default function AbaCompetitividade({ irParaImportacao }: { irParaImporta
     return m
   }, [base])
 
-  const opcoes: OpcoesEstudo = { origem, ufOrigem, icmsFixo: icmsModo === 'fixo' ? Number(icmsFixo.replace(',', '.')) || 0 : null, de, ate }
+  const opcoes: OpcoesEstudo = { origem, ufOrigem, icmsFixo: icmsModo === 'fixo' ? Number(icmsFixo.replace(',', '.')) || 0 : null, de, ate, manuseio: Number(manuseio.replace(',', '.')) || 0 }
   const estudo = useMemo(
     () => (base && tabela && origem ? estudar(base, tabela, opcoes) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [base, tabela, origem, ufOrigem, icmsModo, icmsFixo, de, ate],
+    [base, tabela, origem, ufOrigem, icmsModo, icmsFixo, de, ate, manuseio],
   )
   const tops = useMemo(() => (estudo ? topCidadesPorUf(estudo, 20) : new Map<string, PorCidade[]>()), [estudo])
   const ufsTop = [...tops.keys()]
@@ -357,6 +359,12 @@ export default function AbaCompetitividade({ irParaImportacao }: { irParaImporta
                     <input value={icmsFixo} inputMode="decimal" onChange={(e) => setIcmsFixo(e.target.value)} />
                   </div>
                 )}
+                {base.meta.comPrazos && (
+                  <div className="campo" style={{ maxWidth: 190 }} title="O prazo cotado da base já inclui o manuseio; estes dias úteis são somados ao prazo da tabela para comparar igual com igual.">
+                    <label>Manuseio somado ao prazo (dias úteis)</label>
+                    <input value={manuseio} inputMode="numeric" onChange={(e) => setManuseio(e.target.value.replace(/[^\d,]/g, ''))} />
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -439,6 +447,7 @@ function Resultado({
           ['Origem de coleta', e.opcoes.origem],
           ['Período', `${data(e.opcoes.de)} a ${data(e.opcoes.ate)}`],
           ['ICMS', e.opcoes.icmsFixo === null ? `Regra por UF (origem ${e.opcoes.ufOrigem})` : `${e.opcoes.icmsFixo}%`],
+          ...(e.temPrazoTabela ? [['Manuseio somado ao prazo da tabela (dias úteis)', e.opcoes.manuseio ?? 0] as Celula[]] : []),
           ['Pedidos comparados', t.n],
           ['Custo atual (R$)', r2(t.atual)],
           [`Custo ${e.tabela} (R$)`, r2(t.sim)],
@@ -874,7 +883,7 @@ function Simulador({ e, tabela }: { e: Estudo; tabela: TabelaIntelipost }) {
                   ['Frete cobrado do cliente', moeda(sel.cobrado)],
                   ...(sel.itens > 1 || sel.sku ? [['Itens · SKU', `${sel.itens} · ${sel.sku || '—'}`]] : []),
                   ...(sel.prazoCot != null ? [['Prazo cotado hoje', `${sel.prazoCot} dia(s) úteis`]] : []),
-                  ...(sel.prazoTab != null ? [[`Prazo ${nomeCurto(e.tabela)}`, `${sel.prazoTab} dia(s) úteis`]] : []),
+                  ...(sel.prazoTab != null ? [[`Prazo ${nomeCurto(e.tabela)} + manuseio`, `${sel.prazoTab} dia(s) úteis (${sel.prazoTab - (e.opcoes.manuseio ?? 0)} da tabela + ${e.opcoes.manuseio ?? 0} de manuseio)`]] : []),
                   ...(sel.prazoProm != null ? [['Prazo prometido ao cliente', `${sel.prazoProm} dia(s) úteis`]] : []),
                   ...(sel.prazoProm != null
                     ? [['Entrega', sel.atraso == null ? 'ainda não entregue' : sel.atraso > 0 ? `${sel.atraso} dia(s) úteis de atraso` : sel.atraso < 0 ? `${-sel.atraso} dia(s) úteis antes do prometido` : 'no dia prometido']]
@@ -982,7 +991,7 @@ function CardPrazo({ e, curto }: { e: Estudo; curto: string }) {
     <div className="card">
       <h3>Prazo de entrega</h3>
       <p className="suave" style={{ marginTop: -6 }}>
-        Em dias úteis. Prazo cotado hoje: o que a transportadora atual cotou em cada pedido. Prazo {curto}: o da faixa de CEP da tabela nos mesmos pedidos. No prazo prometido: pedidos já
+        Em dias úteis. Prazo cotado hoje: o que foi cotado em cada pedido, já com o manuseio. Prazo {curto}: o da faixa de CEP da tabela + {e.opcoes.manuseio ?? 0} dia(s) de manuseio, nos mesmos pedidos. No prazo prometido: pedidos já
         entregues até a data prometida ao cliente.
       </p>
       <div className="kpis">
@@ -1067,7 +1076,7 @@ function CardPrazo({ e, curto }: { e: Estudo; curto: string }) {
       </div>
       <p className="suave">
         {e.temPrazoTabela
-          ? 'A comparação de prazo considera que o prazo cotado registrado no pedido é o da transportadora, sem dias de manuseio somados (os dias de manuseio aparecem no prazo prometido ao cliente).'
+          ? `O prazo cotado registrado no pedido já inclui o manuseio; por isso o prazo da ${curto} mostrado aqui é o da tabela + ${e.opcoes.manuseio ?? 0} dia(s) útil(eis) de manuseio (campo acima).`
           : 'A tabela não informa prazo (coluna PRAZO), então só aparece a pontualidade das transportadoras atuais.'}
         {!e.temPrazoBase && ' Para ver a pontualidade das transportadoras atuais, envie a base no formato "frete x pedido".'}
       </p>
