@@ -21,6 +21,24 @@ export interface Soma {
   peso: number
   /** Pedidos em que a tabela em análise sairia mais barata. */
   ganha: number
+  // ---- Prazo (só em bases "frete x pedido"; tudo em dias úteis) ----
+  /** Pedidos com prazo cotado atual e prazo na tabela: soma dos dois e quantos a tabela é mais rápida / igual. */
+  pc: number
+  cot: number
+  tab: number
+  rapida: number
+  igual: number
+  /** Custo × prazo: [mais barata e no mesmo prazo ou mais rápida, mais barata e mais lenta, mais cara e mais rápida/igual, mais cara e mais lenta]. */
+  quad: [number, number, number, number]
+  /** Pedidos já entregues: quantos no prazo prometido, quantos atrasaram, dias de atraso (só dos atrasados) e soma do atraso (negativo = antes). */
+  ne: number
+  noPrazo: number
+  atrasados: number
+  diasAtraso: number
+  saldo: number
+  /** Prazo prometido ao cliente (dias úteis), nos pedidos com prazo. */
+  prom: number
+  nprom: number
 }
 
 export interface PorTransportadora extends Soma {
@@ -52,6 +70,13 @@ export interface PedidoEstudo {
   faixa: number
   /** Índice da linha da tabela (faixa de CEP) que atendeu o pedido. */
   linha: number
+  /** Prazos em dias úteis: cotado pela transportadora atual, prometido ao cliente, da tabela (null se ela não informa) e atraso vs prometido (null = não entregue). */
+  prazoCot: number | null
+  prazoProm: number | null
+  prazoTab: number | null
+  atraso: number | null
+  itens: number
+  sku: string
 }
 
 export interface Estudo {
@@ -72,6 +97,11 @@ export interface Estudo {
   propria: string[]
   /** Pedidos da comparação que ela mesma já transporta hoje. */
   totalPropria: Soma
+  /** A base tem prazos (exportação "frete x pedido") e a tabela informa prazo. */
+  temPrazoBase: boolean
+  temPrazoTabela: boolean
+  /** Pedidos com mais de um item. */
+  multiItens: Soma
 }
 
 // Palavras genéricas que não identificam a transportadora.
@@ -112,7 +142,10 @@ export const faixaDoPeso = (p: number) => {
   return i < 0 ? FAIXAS_PESO.length - 1 : i
 }
 
-export const soma = (): Soma => ({ n: 0, atual: 0, sim: 0, valor: 0, cobrado: 0, peso: 0, ganha: 0 })
+export const soma = (): Soma => ({
+  n: 0, atual: 0, sim: 0, valor: 0, cobrado: 0, peso: 0, ganha: 0,
+  pc: 0, cot: 0, tab: 0, rapida: 0, igual: 0, quad: [0, 0, 0, 0], ne: 0, noPrazo: 0, atrasados: 0, diasAtraso: 0, saldo: 0, prom: 0, nprom: 0,
+})
 function somar(s: Soma, p: PedidoEstudo) {
   s.n++
   s.atual += p.atual
@@ -121,7 +154,39 @@ function somar(s: Soma, p: PedidoEstudo) {
   s.cobrado += p.cobrado
   s.peso += p.peso
   if (p.sim < p.atual) s.ganha++
+  if (p.prazoCot != null && p.prazoTab != null) {
+    s.pc++
+    s.cot += p.prazoCot
+    s.tab += p.prazoTab
+    if (p.prazoTab < p.prazoCot) s.rapida++
+    else if (p.prazoTab === p.prazoCot) s.igual++
+    s.quad[(p.sim < p.atual ? 0 : 2) + (p.prazoTab <= p.prazoCot ? 0 : 1)]++
+  }
+  if (p.prazoProm != null) (s.prom += p.prazoProm), s.nprom++
+  if (p.atraso != null) {
+    s.ne++
+    s.saldo += p.atraso
+    if (p.atraso > 0) s.atrasados++, (s.diasAtraso += p.atraso)
+    else s.noPrazo++
+  }
 }
+/** Soma b em a (todas as contas, inclusive as de prazo). */
+export function acumular(a: Soma, b: Soma) {
+  for (const k of Object.keys(a) as (keyof Soma)[]) {
+    if (k === 'quad') for (let i = 0; i < 4; i++) a.quad[i] += b.quad[i]
+    else (a[k] as number) += b[k] as number
+  }
+}
+
+// ---- Leituras de prazo (dias úteis) ----
+/** Prazo médio cotado hoje e prazo médio da tabela nos mesmos pedidos. */
+export const prazoCotMedio = (s: Soma) => (s.pc ? s.cot / s.pc : 0)
+export const prazoTabMedio = (s: Soma) => (s.pc ? s.tab / s.pc : 0)
+/** Diferença média de prazo da tabela: negativo = mais rápida. */
+export const difPrazo = (s: Soma) => (s.pc ? (s.tab - s.cot) / s.pc : 0)
+/** Entregas no prazo prometido ao cliente (só pedidos já entregues). */
+export const pctNoPrazo = (s: Soma) => (s.ne ? s.noPrazo / s.ne : 0)
+export const atrasoMedio = (s: Soma) => (s.atrasados ? s.diasAtraso / s.atrasados : 0)
 
 /** Diferença da tabela em análise sobre o custo atual: negativo = mais barata. */
 export const dif = (s: Pick<Soma, 'atual' | 'sim'>) => (s.atual > 0 ? (s.sim - s.atual) / s.atual : 0)
@@ -185,6 +250,12 @@ export function estudar(base: BasePedidos, tabela: TabelaIntelipost, opcoes: Opc
       sim: s.total,
       faixa: faixaDoPeso(p[P.peso]),
       linha: tabela.linhas.indexOf(s.linha),
+      prazoCot: p[P.prazoCot] ?? null,
+      prazoProm: p[P.prazoProm] ?? null,
+      prazoTab: s.prazo > 0 ? s.prazo : null,
+      atraso: p[P.atraso] ?? null,
+      itens: p[P.itens] ?? 1,
+      sku: p[P.sku] != null ? dic.skus?.[p[P.sku]!] ?? '' : '',
     }
     pedidos.push(pe)
     somar(total, pe)
@@ -221,8 +292,10 @@ export function estudar(base: BasePedidos, tabela: TabelaIntelipost, opcoes: Opc
   const totalPropria = soma()
   for (const n of propria) {
     const x = porTransp.get(n)!
-    for (const k of ['n', 'atual', 'sim', 'valor', 'cobrado', 'peso', 'ganha'] as const) totalPropria[k] += x[k]
+    acumular(totalPropria, x)
   }
+  const multiItens = soma()
+  for (const p of pedidos) if (p.itens > 1) somar(multiItens, p)
   const cidades = [...porCidade.values()].sort((a, b) => b.n - a.n)
   for (const c of cidades) c.transp.sort((a, b) => b.n - a.n)
   return {
@@ -239,6 +312,9 @@ export function estudar(base: BasePedidos, tabela: TabelaIntelipost, opcoes: Opc
     pedidos,
     propria,
     totalPropria,
+    temPrazoBase: total.ne > 0 || total.nprom > 0,
+    temPrazoTabela: total.pc > 0,
+    multiItens,
   }
 }
 
