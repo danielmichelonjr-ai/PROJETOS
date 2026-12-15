@@ -62,6 +62,9 @@ export function lerDias(v: Celula | undefined): number | null {
   return Number.isFinite(n) && n >= 0 ? Math.round(n) : null
 }
 
+/** Logo do método de entrega, servido pela própria Intelipost (o mesmo de Minhas Transportadoras). */
+export const logoMetodo = (id: number) => `https://assets.intelipost.com.br/images/delivery_method/${id}.png`
+
 /** Texto do pedido de ajuste, para colar no chat com o Claude que aplica na Intelipost. */
 export function textoPedido(pendentes: PrazoMetodo[]): string {
   return [
