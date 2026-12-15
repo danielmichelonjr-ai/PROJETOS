@@ -26,17 +26,17 @@ export default function App() {
   const [recuperando, setRecuperando] = useState(false)
 
   useEffect(() => {
-    usuarioAtual().then((u) => {
-      setUsuario(u)
-      setCarregando(false)
-    })
+    usuarioAtual()
+      .then((u) => setUsuario(u))
+      .catch(() => setUsuario(null))
+      .finally(() => setCarregando(false))
     return aoMudarSessao((u, recuperandoSenha) => {
       setUsuario(u)
       if (recuperandoSenha) setRecuperando(true)
     })
   }, [])
 
-  if (carregando) return null
+  if (carregando) return <Carregando />
   if (!usuario) return <Login aoEntrar={setUsuario} />
   if (recuperando) return <NovaSenha aoConcluir={() => setRecuperando(false)} />
 
@@ -83,6 +83,35 @@ export default function App() {
         </main>
       </div>
     </>
+  )
+}
+
+/** Tela de abertura enquanto o login é conferido no Supabase. Se demorar, explica o motivo em vez de ficar em branco. */
+function Carregando() {
+  const [lento, setLento] = useState(false)
+  useEffect(() => {
+    const t = setTimeout(() => setLento(true), 5000)
+    return () => clearTimeout(t)
+  }, [])
+  return (
+    <div className="login">
+      <div className="card" style={{ textAlign: 'center' }}>
+        <img src="/logo-multimoveis.png" alt="Multimóveis 30 anos" />
+        {!lento ? (
+          <p className="suave">Carregando…</p>
+        ) : (
+          <>
+            <div className="aviso" style={{ textAlign: 'left' }}>
+              O servidor de dados (Supabase) está demorando para responder. Isso costuma ser passageiro e não é um problema do
+              sistema: aguarde 1 ou 2 minutos. A página continua tentando sozinha.
+            </div>
+            <button className="btn primario" style={{ marginTop: 12 }} onClick={() => window.location.reload()}>
+              Tentar de novo
+            </button>
+          </>
+        )}
+      </div>
+    </div>
   )
 }
 
