@@ -188,3 +188,6 @@ alter table public.prazos_manuseio enable row level security;
 drop policy if exists "equipe" on public.prazos_manuseio;
 create policy "equipe" on public.prazos_manuseio for all to authenticated using (true) with check (true);
 grant select, insert, update, delete on public.prazos_manuseio to authenticated;
+
+-- Logo da transportadora (15/12/2026)
+alter table public.prazos_manuseio add column if not exists logo_url text;

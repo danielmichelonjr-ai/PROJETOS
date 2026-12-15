@@ -6,6 +6,8 @@ export interface PrazoMetodo {
   metodo: string
   transportadora: string | null
   ativo: boolean
+  /** Endereço do logo da transportadora na Intelipost. */
+  logo_url?: string | null
   prazo_atual: number | null
   coletado_em: string | null
   /** Pedido de ajuste ainda não aplicado na Intelipost. */
@@ -14,7 +16,7 @@ export interface PrazoMetodo {
   pedido_por: string | null
 }
 
-export type PrazoColetado = Pick<PrazoMetodo, 'metodo_id' | 'metodo' | 'transportadora' | 'ativo' | 'prazo_atual'>
+export type PrazoColetado = Pick<PrazoMetodo, 'metodo_id' | 'metodo' | 'transportadora' | 'ativo' | 'prazo_atual' | 'logo_url'>
 
 const semAcento = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
 
@@ -32,6 +34,7 @@ export function lerPlanilhaPrazos(abas: Aba[]): PrazoColetado[] {
     const cTransp = col((h) => h.includes('transportadora'))
     const cAtivo = col((h) => h.startsWith('ativo') || h === 'status')
     const cPrazo = col((h) => h.includes('prazo'))
+    const cLogo = col((h) => h.startsWith('logo'))
     if (cId < 0 || cMetodo < 0 || cPrazo < 0) continue
 
     const lista: PrazoColetado[] = []
@@ -44,6 +47,7 @@ export function lerPlanilhaPrazos(abas: Aba[]): PrazoColetado[] {
         transportadora: cTransp >= 0 && l[cTransp] != null ? String(l[cTransp]).trim() : null,
         ativo: cAtivo < 0 ? true : lerAtivo(l[cAtivo]),
         prazo_atual: lerDias(l[cPrazo]),
+        ...(cLogo >= 0 && l[cLogo] ? { logo_url: String(l[cLogo]).trim() } : {}),
       })
     }
     if (lista.length) return lista
