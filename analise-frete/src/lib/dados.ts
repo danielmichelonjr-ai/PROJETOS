@@ -4,6 +4,7 @@ import type { BasePedidos } from './pedidosBase'
 import type { TabelaIntelipost } from './tabelaIntelipost'
 import type { BaseCotacao } from './cotacao'
 import type { BaseJadlog } from './jadlog'
+import type { PrazoColetado, PrazoMetodo } from './prazosManuseio'
 import type { Analise, Faixa, NovaProposta, Proposta } from './types'
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
@@ -357,6 +358,70 @@ export async function renomearTabelaCompetitividade(tabela: TabelaIntelipost) {
   if (!supabase) return
   const { error } = await supabase.from('competitividade_tabelas').update({ nome: tabela.nome, tabela }).not('id', 'is', null)
   if (error) throw new Error(error.message)
+}
+
+// ---------- Prazos de manuseio (prazo adicional dos métodos da Intelipost) ----------
+
+export async function listarPrazosManuseio(): Promise<PrazoMetodo[]> {
+  if (!supabase) return lerLocal<PrazoMetodo[]>('demo_prazos_manuseio', [])
+  const { data, error } = await supabase
+    .from('prazos_manuseio')
+    .select('metodo_id, metodo, transportadora, ativo, prazo_atual, coletado_em, novo_prazo, pedido_em, pedido_por')
+    .order('metodo')
+  if (error) throw new Error(error.message)
+  return (data ?? []) as PrazoMetodo[]
+}
+
+async function gravarPrazos(lista: PrazoMetodo[]) {
+  if (!supabase) return gravarLocal('demo_prazos_manuseio', lista)
+  const agora = new Date().toISOString()
+  const { error } = await supabase.from('prazos_manuseio').upsert(
+    lista.map((p) => ({ ...p, updated_at: agora })),
+    { onConflict: 'metodo_id' },
+  )
+  if (error) throw new Error(error.message)
+}
+
+/**
+ * Grava a coleta dos prazos atuais. Pedidos de ajuste que já aparecem aplicados
+ * (prazo coletado igual ao novo prazo) saem da lista de pendentes.
+ */
+export async function salvarColetaPrazos(coleta: PrazoColetado[]): Promise<{ lista: PrazoMetodo[]; aplicados: number }> {
+  const atuais = new Map((await listarPrazosManuseio()).map((p) => [p.metodo_id, p]))
+  const agora = new Date().toISOString()
+  let aplicados = 0
+  const novos = coleta.map((c): PrazoMetodo => {
+    const antes = atuais.get(c.metodo_id)
+    atuais.delete(c.metodo_id)
+    const aplicado = antes?.novo_prazo != null && antes.novo_prazo === c.prazo_atual
+    if (aplicado) aplicados++
+    const manter = antes?.novo_prazo != null && !aplicado
+    return {
+      ...c,
+      coletado_em: agora,
+      novo_prazo: manter ? antes!.novo_prazo : null,
+      pedido_em: manter ? antes!.pedido_em : null,
+      pedido_por: manter ? antes!.pedido_por : null,
+    }
+  })
+  await gravarPrazos(novos)
+  // Métodos que não vieram na coleta continuam na lista, sem alteração.
+  const lista = [...novos, ...atuais.values()].sort((a, b) => a.metodo.localeCompare(b.metodo, 'pt-BR'))
+  if (!supabase) gravarLocal('demo_prazos_manuseio', lista)
+  return { lista, aplicados }
+}
+
+/** Grava os novos prazos pedidos (null = sem ajuste) e devolve a lista atualizada. */
+export async function salvarNovosPrazos(lista: PrazoMetodo[], novos: Map<number, number | null>, email: string): Promise<PrazoMetodo[]> {
+  const agora = new Date().toISOString()
+  const atualizada = lista.map((p): PrazoMetodo => {
+    const n = novos.has(p.metodo_id) ? novos.get(p.metodo_id)! : p.novo_prazo
+    if (n == null || n === p.prazo_atual) return { ...p, novo_prazo: null, pedido_em: null, pedido_por: null }
+    if (n === p.novo_prazo) return p
+    return { ...p, novo_prazo: n, pedido_em: agora, pedido_por: email || null }
+  })
+  await gravarPrazos(atualizada)
+  return atualizada
 }
 
 // ---------- Armazenamento local (modo demonstração) ----------
