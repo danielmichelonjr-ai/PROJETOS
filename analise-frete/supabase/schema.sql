@@ -169,3 +169,22 @@ alter table public.competitividade_tabelas enable row level security;
 drop policy if exists "equipe" on public.competitividade_tabelas;
 create policy "equipe" on public.competitividade_tabelas for all to authenticated using (true) with check (true);
 grant select, insert, update, delete on public.competitividade_tabelas to authenticated;
+
+-- Prazos de manuseio: "Prazo adicional (dias úteis)" de cada método de entrega da Intelipost (Minhas Transportadoras).
+-- prazo_atual vem da última coleta; novo_prazo é o pedido de ajuste que ainda não foi aplicado na Intelipost.
+create table if not exists public.prazos_manuseio (
+  metodo_id integer primary key,
+  metodo text not null,
+  transportadora text,
+  ativo boolean not null default true,
+  prazo_atual integer,
+  coletado_em timestamptz,
+  novo_prazo integer,
+  pedido_em timestamptz,
+  pedido_por text,
+  updated_at timestamptz not null default now()
+);
+alter table public.prazos_manuseio enable row level security;
+drop policy if exists "equipe" on public.prazos_manuseio;
+create policy "equipe" on public.prazos_manuseio for all to authenticated using (true) with check (true);
+grant select, insert, update, delete on public.prazos_manuseio to authenticated;
