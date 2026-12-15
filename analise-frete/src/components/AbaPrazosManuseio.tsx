@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { listarPrazosManuseio, salvarColetaPrazos, salvarNovosPrazos } from '../lib/dados'
 import { dataHora, num } from '../lib/formato'
 import { baixarXlsx, lerArquivo } from '../lib/planilha'
-import { lerDias, lerPlanilhaPrazos, textoPedido, type PrazoMetodo } from '../lib/prazosManuseio'
+import { lerDias, lerPlanilhaPrazos, logoMetodo, textoPedido, type PrazoMetodo } from '../lib/prazosManuseio'
 
 type Filtro = 'ativos' | 'inativos' | 'todos'
 
@@ -212,11 +212,15 @@ export default function AbaPrazosManuseio({ email }: { email: string }) {
                     <tr key={p.metodo_id}>
                       <td className="num suave">{p.metodo_id}</td>
                       <td style={{ padding: '4px 10px' }}>
-                        {p.logo_url ? (
-                          <span className="logo-transp">
-                            <img src={p.logo_url} alt={p.transportadora ?? ''} loading="lazy" referrerPolicy="no-referrer" />
-                          </span>
-                        ) : null}
+                        <span className="logo-transp">
+                          <img
+                            src={logoMetodo(p.metodo_id)}
+                            alt={p.transportadora ?? ''}
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                            onError={(e) => (e.currentTarget.parentElement!.style.visibility = 'hidden')}
+                          />
+                        </span>
                       </td>
                       <td>{p.metodo}</td>
                       <td className="suave">{p.transportadora ?? '—'}</td>

@@ -366,7 +366,7 @@ export async function listarPrazosManuseio(): Promise<PrazoMetodo[]> {
   if (!supabase) return lerLocal<PrazoMetodo[]>('demo_prazos_manuseio', [])
   const { data, error } = await supabase
     .from('prazos_manuseio')
-    .select('*')
+    .select('metodo_id, metodo, transportadora, ativo, prazo_atual, coletado_em, novo_prazo, pedido_em, pedido_por')
     .order('metodo')
   if (error) throw new Error(error.message)
   return (data ?? []) as PrazoMetodo[]
@@ -376,11 +376,7 @@ async function gravarPrazos(lista: PrazoMetodo[]) {
   if (!supabase) return gravarLocal('demo_prazos_manuseio', lista)
   const agora = new Date().toISOString()
   const { error } = await supabase.from('prazos_manuseio').upsert(
-    lista.map(({ metodo_id, metodo, transportadora, ativo, logo_url, prazo_atual, coletado_em, novo_prazo, pedido_em, pedido_por }) => ({
-      metodo_id, metodo, transportadora, ativo, prazo_atual, coletado_em, novo_prazo, pedido_em, pedido_por,
-      ...(logo_url !== undefined ? { logo_url } : {}),
-      updated_at: agora,
-    })),
+    lista.map((p) => ({ ...p, updated_at: agora })),
     { onConflict: 'metodo_id' },
   )
   if (error) throw new Error(error.message)
@@ -402,8 +398,6 @@ export async function salvarColetaPrazos(coleta: PrazoColetado[]): Promise<{ lis
     const manter = antes?.novo_prazo != null && !aplicado
     return {
       ...c,
-      // Coleta sem logo (ex.: planilha antiga) mantém o logo que já estava gravado.
-      ...(c.logo_url ? {} : antes?.logo_url ? { logo_url: antes.logo_url } : {}),
       coletado_em: agora,
       novo_prazo: manter ? antes!.novo_prazo : null,
       pedido_em: manter ? antes!.pedido_em : null,
