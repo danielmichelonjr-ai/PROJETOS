@@ -72,3 +72,23 @@ export function textoPedido(pendentes: PrazoMetodo[]): string {
     ...pendentes.map((p) => `- ID ${p.metodo_id} · ${p.metodo}: de ${p.prazo_atual ?? '—'} para ${p.novo_prazo}`),
   ].join('\n')
 }
+
+/** Filial que coleta cada método de entrega (definido pelo Daniel em 16/12/2026). Os demais são da Matriz. */
+export type Filial = 'Matriz' | 'Filial SP' | 'Filial RJ' | 'Filial MG' | 'Filial PE'
+export const FILIAIS: Filial[] = ['Matriz', 'Filial SP', 'Filial RJ', 'Filial MG', 'Filial PE']
+
+const METODOS_FILIAL: Record<Exclude<Filial, 'Matriz'>, number[]> = {
+  // Anjun Express Filial SP, Atual Cargas Filial SP, Dominalog Filial SP, FLOG Filial SP, Formato Transportes Standard,
+  // IDH Transportes, MF Transportes, Passaro transportes, Petrymar MS - Filial SP, Petrymar MT - Filial SP, Prolog - Filial SP,
+  // RAJLOG SERVICO LOGISTICO, Rapido Alem Paraiba Filial SP, TRADICIONAL LOG, Trans Sua Log - Standard, TRANSIGA FILIAL SP,
+  // Transvanio, Trilog Express, TSL Filial SP, VM TRANSPORTES, Zafer Standard, Zelog Standard
+  'Filial SP': [23677, 22615, 22614, 22576, 880, 15578, 21601, 19507, 23736, 23733, 23732, 23558, 22579, 17241, 15128, 22575, 20062, 21211, 22577, 601, 22950, 19536],
+  'Filial RJ': [17301], // PROLOG TRANSPORTES FILIAL RJ
+  'Filial MG': [17467], // Dominalog - Filial MG
+  'Filial PE': [18383], // Dominalog - Filial PE
+}
+
+export function filialDoMetodo(id: number): Filial {
+  for (const [filial, ids] of Object.entries(METODOS_FILIAL)) if (ids.includes(id)) return filial as Filial
+  return 'Matriz'
+}
