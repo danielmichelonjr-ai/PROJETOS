@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { listarPrazosManuseio, salvarColetaPrazos, salvarNovosPrazos } from '../lib/dados'
 import { dataHora, num } from '../lib/formato'
 import { baixarXlsx, lerArquivo } from '../lib/planilha'
-import { lerDias, lerPlanilhaPrazos, logoMetodo, textoPedido, type PrazoMetodo } from '../lib/prazosManuseio'
+import { FILIAIS, filialDoMetodo, lerDias, lerPlanilhaPrazos, logoMetodo, textoPedido, type Filial, type PrazoMetodo } from '../lib/prazosManuseio'
 
 type Filtro = 'ativos' | 'inativos' | 'todos'
 
@@ -14,6 +14,7 @@ export default function AbaPrazosManuseio({ email }: { email: string }) {
   // Valores digitados na coluna "Novo prazo" que ainda não foram subidos.
   const [edicoes, setEdicoes] = useState<Map<number, string>>(new Map())
   const [filtro, setFiltro] = useState<Filtro>('ativos')
+  const [filial, setFilial] = useState<Filial | 'todas'>('todas')
   const [busca, setBusca] = useState('')
   const [soAjustes, setSoAjustes] = useState(false)
   const [salvando, setSalvando] = useState(false)
@@ -56,10 +57,11 @@ export default function AbaPrazosManuseio({ email }: { email: string }) {
     return lista.filter(
       (p) =>
         (filtro === 'todos' || (filtro === 'ativos') === p.ativo) &&
+        (filial === 'todas' || filialDoMetodo(p.metodo_id) === filial) &&
         (!termo || semAcento(`${p.metodo_id} ${p.metodo} ${p.transportadora ?? ''}`).includes(termo)) &&
         (!soAjustes || temAjuste(p)),
     )
-  }, [lista, filtro, busca, soAjustes, edicoes])
+  }, [lista, filtro, filial, busca, soAjustes, edicoes])
 
   async function coletar(arquivo?: File) {
     if (!arquivo) return
@@ -115,8 +117,8 @@ export default function AbaPrazosManuseio({ email }: { email: string }) {
     baixarXlsx(`Prazos de manuseio Intelipost ${new Date().toLocaleDateString('pt-BR').replace(/\//g, '-')}.xlsx`, [
       {
         nome: 'Prazos de manuseio',
-        cabecalho: ['ID do método', 'Nome do método', 'Transportadora', 'Ativo', 'Prazo adicional (dias úteis)', 'Novo prazo pedido'],
-        linhas: lista.map((p) => [p.metodo_id, p.metodo, p.transportadora, p.ativo ? 'Sim' : 'Não', p.prazo_atual, p.novo_prazo]),
+        cabecalho: ['ID do método', 'Nome do método', 'Transportadora', 'Filial', 'Ativo', 'Prazo adicional (dias úteis)', 'Novo prazo pedido'],
+        linhas: lista.map((p) => [p.metodo_id, p.metodo, p.transportadora, filialDoMetodo(p.metodo_id), p.ativo ? 'Sim' : 'Não', p.prazo_atual, p.novo_prazo]),
       },
     ])
   }
@@ -175,6 +177,19 @@ export default function AbaPrazosManuseio({ email }: { email: string }) {
             <button className="btn" onClick={baixar} disabled={!lista.length}>
               Baixar Excel
             </button>
+          </div>
+        </div>
+
+        <div className="linha" style={{ marginTop: 10 }}>
+          <div className="alternar" role="group" aria-label="Filial">
+            {(['todas', ...FILIAIS] as (Filial | 'todas')[]).map((f) => {
+              const n = lista.filter((p) => (filtro === 'todos' || (filtro === 'ativos') === p.ativo) && (f === 'todas' || filialDoMetodo(p.metodo_id) === f)).length
+              return (
+                <button key={f} className={filial === f ? 'ativo' : ''} onClick={() => setFilial(f)}>
+                  {f === 'todas' ? 'Todas as filiais' : f} <span className="suave">({n})</span>
+                </button>
+              )
+            })}
           </div>
         </div>
 
