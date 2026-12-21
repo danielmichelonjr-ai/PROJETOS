@@ -68,6 +68,43 @@ export default function AbaTransportadoras({ email }: { email: string }) {
     }
   }
 
+  /** Acha a tabela vigente de um arquivo baixado da Intelipost (Meus arquivos > Tabelas de frete).
+   *  O arquivo vem como "<ID do contrato>_<nome original>.xlsx"; se não vier, compara pelo nome. */
+  function tabelaDoArquivo(nome: string): TabelaFrete | undefined {
+    const limpo = nome.trim()
+    const id = /^(\d{5,})[_ -]/.exec(limpo)?.[1]
+    if (id) return vigentes.find((t) => t.contrato_id === Number(id))
+    return vigentes.find((t) => t.arquivo === limpo)
+  }
+
+  async function enviarVarias(lista: FileList | null) {
+    const arquivos = Array.from(lista ?? [])
+    if (!arquivos.length) return
+    let ok = 0
+    const falhas: string[] = []
+    const ignorados: string[] = []
+    for (let i = 0; i < arquivos.length; i++) {
+      const a = arquivos[i]
+      const t = tabelaDoArquivo(a.name)
+      if (!t) {
+        ignorados.push(a.name)
+        continue
+      }
+      setStatus({ tipo: 'carregando', texto: `Guardando ${i + 1} de ${arquivos.length}: ${a.name}` })
+      try {
+        const nova = await enviarArquivoTabela(t, a, email)
+        setTabelas((l) => l.map((x) => (x.contrato_id === nova.contrato_id ? nova : x)))
+        ok++
+      } catch (e) {
+        falhas.push(`${a.name} (${(e as Error).message})`)
+      }
+    }
+    const partes = [`${num(ok)} tabela(s) vigente(s) guardada(s) no KiwiSystem.`]
+    if (ignorados.length) partes.push(`${num(ignorados.length)} arquivo(s) ignorado(s) por não serem de tabela vigente: ${ignorados.join(', ')}.`)
+    if (falhas.length) partes.push(`Falharam: ${falhas.join('; ')}.`)
+    setStatus({ tipo: falhas.length ? 'erro' : 'ok', texto: partes.join(' ') })
+  }
+
   async function baixar(t: TabelaFrete) {
     try {
       window.open(await linkArquivoTabela(t.storage_path!), '_blank', 'noopener')
@@ -106,6 +143,16 @@ export default function AbaTransportadoras({ email }: { email: string }) {
         Todos os métodos de entrega cadastrados em Minhas Transportadoras, na Intelipost, com a tabela de frete em vigência de cada um. Clique
         em <b>Tabela de frete</b> para ver a tabela vigente e o arquivo guardado no KiwiSystem.
       </p>
+
+      <div className="linha" style={{ marginBottom: 14, alignItems: 'center' }}>
+        <label className="btn primario" title="Selecione os .xlsx baixados em Intelipost > Transportadoras > Meus arquivos > Tabelas de frete">
+          <input type="file" accept=".xlsx,.xls,.csv" multiple hidden onChange={(e) => (enviarVarias(e.target.files), (e.target.value = ''))} />
+          Enviar várias tabelas
+        </label>
+        <span className="suave">
+          Selecione de uma vez os arquivos baixados da Intelipost. Cada um vai para o método certo pelo ID do contrato no nome; os que não são vigentes ficam de fora.
+        </span>
+      </div>
 
       <div className="kpis">
         <div className="kpi">
