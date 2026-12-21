@@ -11,6 +11,7 @@ import type { MetodoTransportadora, TabelaFrete } from '../lib/transportadoras'
 
 const pctTxt = (x: number) => `${(x * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`
 const cepTxt = (n: number) => String(n).padStart(8, '0').replace(/^(\d{5})/, '$1-')
+const faixasTxt = (f: [number, number][]) => f.map(([a, b]) => (a === b ? cepTxt(a) : `${cepTxt(a)} a ${cepTxt(b)}`)).join(' · ') || '—'
 const ROTULO: Record<Situacao, string> = { coberta: 'Coberta', parcial: 'Parcial', descoberta: 'Descoberta' }
 
 export default function CoberturaTabelas({ metodos, tabelas }: { metodos: MetodoTransportadora[]; tabelas: TabelaFrete[] }) {
@@ -53,7 +54,7 @@ export default function CoberturaTabelas({ metodos, tabelas }: { metodos: Metodo
       x.cidades
         .filter((c) => situacao(c) !== 'coberta')
         .sort((a, b) => a.uf.localeCompare(b.uf) || a.cidade.localeCompare(b.cidade))
-        .map((c) => [x.origem, c.uf, c.cidade, ROTULO[situacao(c)], Math.round(c.pct * 1000) / 10, c.faixas.map(([a, b]) => `${cepTxt(a)} a ${cepTxt(b)}`).join(' | '), c.metodos.join(', ')])
+        .map((c) => [x.origem, c.uf, c.cidade, ROTULO[situacao(c)], Math.round(c.pct * 1000) / 10, faixasTxt(c.faixas), faixasTxt(c.naTabela), faixasTxt(c.faltando), c.metodos.join(', ')])
     await baixarXlsx(`Cobertura das tabelas de frete ${new Date().toLocaleDateString('pt-BR').replace(/\//g, '-')}.xlsx`, [
       {
         nome: 'Resumo por origem',
@@ -67,7 +68,7 @@ export default function CoberturaTabelas({ metodos, tabelas }: { metodos: Metodo
       },
       {
         nome: 'Municípios fora',
-        cabecalho: ['Origem', 'UF', 'Município', 'Situação', '% da faixa de CEP coberta', 'Faixas de CEP do município', 'Métodos que atendem parte'],
+        cabecalho: ['Origem', 'UF', 'Município', 'Situação', '% da faixa de CEP coberta', 'Faixa completa do município', 'CEPs que estão nas tabelas', 'CEPs faltando nas tabelas', 'Métodos que atendem parte'],
         linhas: res.flatMap(linhas),
       },
     ])
@@ -171,7 +172,9 @@ export default function CoberturaTabelas({ metodos, tabelas }: { metodos: Metodo
                         <th>Município</th>
                         <th>Situação</th>
                         <th className="num">% da faixa coberta</th>
-                        <th>Faixas de CEP</th>
+                        <th>Faixa completa do município</th>
+                        <th>Está nas tabelas</th>
+                        <th>Falta nas tabelas</th>
                         <th>Métodos que atendem</th>
                       </tr>
                     </thead>
@@ -187,8 +190,10 @@ export default function CoberturaTabelas({ metodos, tabelas }: { metodos: Metodo
                             </td>
                             <td className="num">{pctTxt(c.pct)}</td>
                             <td className="suave" style={{ whiteSpace: 'normal' }}>
-                              {c.faixas.map(([a, b]) => `${cepTxt(a)} a ${cepTxt(b)}`).join(' · ')}
+                              {faixasTxt(c.faixas)}
                             </td>
+                            <td style={{ whiteSpace: 'normal' }}>{faixasTxt(c.naTabela)}</td>
+                            <td style={{ whiteSpace: 'normal', color: c.faltando.length ? 'var(--vermelho)' : undefined }}>{faixasTxt(c.faltando)}</td>
                             <td className="suave" style={{ whiteSpace: 'normal' }}>
                               {c.metodos.join(', ') || '—'}
                             </td>
