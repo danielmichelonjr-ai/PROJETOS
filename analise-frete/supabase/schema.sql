@@ -188,3 +188,44 @@ alter table public.prazos_manuseio enable row level security;
 drop policy if exists "equipe" on public.prazos_manuseio;
 create policy "equipe" on public.prazos_manuseio for all to authenticated using (true) with check (true);
 grant select, insert, update, delete on public.prazos_manuseio to authenticated;
+
+-- Transportadoras: espelho de "Minhas Transportadoras" da Intelipost (métodos de entrega)
+-- e das tabelas de frete de cada método ("Gerenciar Contratos": vigentes e históricas).
+create table if not exists public.transportadoras_metodos (
+  metodo_id integer primary key,
+  metodo text not null,
+  transportadora text,
+  provider_id integer,
+  ativo boolean not null default true,
+  atualizado_em timestamptz default now()
+);
+alter table public.transportadoras_metodos enable row level security;
+drop policy if exists "equipe" on public.transportadoras_metodos;
+create policy "equipe" on public.transportadoras_metodos for all to authenticated using (true) with check (true);
+grant select, insert, update, delete on public.transportadoras_metodos to authenticated;
+
+create table if not exists public.tabelas_frete (
+  contrato_id integer primary key,
+  metodo_id integer not null,
+  arquivo text not null,
+  cep_origem_ini text,
+  cep_origem_fim text,
+  inicio_vigencia date,
+  ultima_atualizacao date,
+  vigente boolean not null default false,
+  storage_path text,
+  enviado_em timestamptz,
+  enviado_por text,
+  coletado_em timestamptz default now()
+);
+create index if not exists tabelas_frete_metodo on public.tabelas_frete (metodo_id);
+alter table public.tabelas_frete enable row level security;
+drop policy if exists "equipe" on public.tabelas_frete;
+create policy "equipe" on public.tabelas_frete for all to authenticated using (true) with check (true);
+grant select, insert, update, delete on public.tabelas_frete to authenticated;
+
+-- Arquivos .xlsx das tabelas de frete (bucket privado; só usuários logados).
+insert into storage.buckets (id, name, public) values ('tabelas-frete', 'tabelas-frete', false) on conflict (id) do nothing;
+drop policy if exists "tabelas-frete equipe" on storage.objects;
+create policy "tabelas-frete equipe" on storage.objects for all to authenticated
+  using (bucket_id = 'tabelas-frete') with check (bucket_id = 'tabelas-frete');

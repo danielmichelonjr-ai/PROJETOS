@@ -5,6 +5,7 @@ import type { TabelaIntelipost } from './tabelaIntelipost'
 import type { BaseCotacao } from './cotacao'
 import type { BaseJadlog } from './jadlog'
 import type { PrazoColetado, PrazoMetodo } from './prazosManuseio'
+import type { MetodoTransportadora, TabelaFrete } from './transportadoras'
 import type { Analise, Faixa, NovaProposta, Proposta } from './types'
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
@@ -422,6 +423,48 @@ export async function salvarNovosPrazos(lista: PrazoMetodo[], novos: Map<number,
   })
   await gravarPrazos(atualizada)
   return atualizada
+}
+
+// ---------- Transportadoras e tabelas de frete (espelho de Minhas Transportadoras da Intelipost) ----------
+
+const BUCKET_TABELAS = 'tabelas-frete'
+
+export async function listarTransportadoras(): Promise<{ metodos: MetodoTransportadora[]; tabelas: TabelaFrete[] }> {
+  if (!supabase)
+    return { metodos: lerLocal<MetodoTransportadora[]>('demo_transportadoras', []), tabelas: lerLocal<TabelaFrete[]>('demo_tabelas_frete', []) }
+  const [m, t] = await Promise.all([
+    supabase.from('transportadoras_metodos').select('metodo_id, metodo, transportadora, provider_id, ativo, atualizado_em').order('metodo'),
+    supabase
+      .from('tabelas_frete')
+      .select('contrato_id, metodo_id, arquivo, cep_origem_ini, cep_origem_fim, inicio_vigencia, ultima_atualizacao, vigente, storage_path, enviado_em, enviado_por'),
+  ])
+  if (m.error) throw new Error(m.error.message)
+  if (t.error) throw new Error(t.error.message)
+  return { metodos: (m.data ?? []) as MetodoTransportadora[], tabelas: (t.data ?? []) as TabelaFrete[] }
+}
+
+/** Guarda o .xlsx de uma tabela de frete no KiwiSystem e devolve a tabela atualizada. */
+export async function enviarArquivoTabela(tabela: TabelaFrete, arquivo: File, email: string): Promise<TabelaFrete> {
+  if (!supabase) throw new Error('Envio de arquivos só funciona com o Supabase configurado.')
+  const ext = (arquivo.name.split('.').pop() || 'xlsx').toLowerCase()
+  const caminho = `${tabela.metodo_id}/${tabela.contrato_id}.${ext}`
+  const up = await supabase.storage.from(BUCKET_TABELAS).upload(caminho, arquivo, { upsert: true, contentType: arquivo.type || undefined })
+  if (up.error) throw new Error(up.error.message)
+  const nova = { ...tabela, storage_path: caminho, enviado_em: new Date().toISOString(), enviado_por: email || null }
+  const { error } = await supabase
+    .from('tabelas_frete')
+    .update({ storage_path: nova.storage_path, enviado_em: nova.enviado_em, enviado_por: nova.enviado_por })
+    .eq('contrato_id', tabela.contrato_id)
+  if (error) throw new Error(error.message)
+  return nova
+}
+
+/** Link temporário (10 min) para baixar o arquivo da tabela guardado no KiwiSystem. */
+export async function linkArquivoTabela(caminho: string): Promise<string> {
+  if (!supabase) throw new Error('Supabase não configurado.')
+  const { data, error } = await supabase.storage.from(BUCKET_TABELAS).createSignedUrl(caminho, 600)
+  if (error) throw new Error(error.message)
+  return data.signedUrl
 }
 
 // ---------- Armazenamento local (modo demonstração) ----------

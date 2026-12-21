@@ -3,13 +3,14 @@ import AbaCompetitividade from './components/AbaCompetitividade'
 import AbaImportacao from './components/AbaImportacao'
 import AbaJadlog from './components/AbaJadlog'
 import AbaPrazosManuseio from './components/AbaPrazosManuseio'
+import AbaTransportadoras from './components/AbaTransportadoras'
 import Login from './components/Login'
 import { aoMudarSessao, definirSenha, modoDemo, sair, usuarioAtual, type Usuario } from './lib/dados'
 
 // Carregada só quando aberta: traz o d3 (gráficos), que pesa no primeiro acesso.
 const AbaCotacao = lazy(() => import('./components/AbaCotacao'))
 
-type Aba = 'competitividade' | 'importacao' | 'jadlog' | 'cotacao' | 'prazos'
+type Aba = 'competitividade' | 'importacao' | 'jadlog' | 'cotacao' | 'prazos' | 'transportadoras'
 
 const MENU: { id: Aba; rotulo: string }[] = [
   { id: 'competitividade', rotulo: 'Competitividade de frete' },
@@ -17,6 +18,7 @@ const MENU: { id: Aba; rotulo: string }[] = [
   { id: 'jadlog', rotulo: "Validação SKU's Jadlog" },
   { id: 'cotacao', rotulo: 'Cotação x Faturamento' },
   { id: 'prazos', rotulo: 'Prazos de Manuseio' },
+  { id: 'transportadoras', rotulo: 'Transportadoras' },
 ]
 
 export default function App() {
@@ -75,6 +77,7 @@ export default function App() {
           {aba === 'importacao' && <AbaImportacao />}
           {aba === 'jadlog' && <AbaJadlog />}
           {aba === 'prazos' && <AbaPrazosManuseio email={usuario.email} />}
+          {aba === 'transportadoras' && <AbaTransportadoras email={usuario.email} />}
           {aba === 'cotacao' && (
             <Suspense fallback={<p className="suave">Carregando…</p>}>
               <AbaCotacao email={usuario.email} />
