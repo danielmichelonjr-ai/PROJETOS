@@ -9,13 +9,13 @@ import type { MetodoTransportadora, TabelaFrete } from '../lib/transportadoras'
 // Leilão de frete: o mesmo pedido cotado em todas as tabelas vigentes guardadas no KiwiSystem.
 
 const lerNum = (s: string) => Number(s.replace(/\./g, '').replace(',', '.')) || 0
-const CHAVE_UF_MATRIZ = 'leilao_uf_matriz'
+const CHAVE_UF_MATRIZ = 'leilao_uf_matriz_v2'
 
 export default function LeilaoFrete({ metodos, tabelas }: { metodos: MetodoTransportadora[]; tabelas: TabelaFrete[] }) {
   const [cep, setCep] = useState('')
   const [peso, setPeso] = useState('10')
   const [valor, setValor] = useState('1000')
-  const [ufMatriz, setUfMatriz] = useState(() => localStorage.getItem(CHAVE_UF_MATRIZ) || 'SP')
+  const [ufMatriz, setUfMatriz] = useState(() => localStorage.getItem(CHAVE_UF_MATRIZ) || 'RS')
   const [filial, setFilial] = useState<Filial | 'todas'>('todas')
   const [comInativos, setComInativos] = useState(false)
   const [lidas, setLidas] = useState<TabelaLida[] | null>(null)
