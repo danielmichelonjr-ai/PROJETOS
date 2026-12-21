@@ -56,7 +56,7 @@ export async function lerTabelasVigentes(
   return lidas
 }
 
-/** UF de onde sai cada filial, para a alíquota de ICMS quando a tabela não traz o ICMS incluso. */
+/** UF de onde sai cada filial (Matriz no RS, confirmado pelo Daniel em 21/12/2026), para a alíquota de ICMS quando a tabela não traz o ICMS incluso. */
 export const UF_FILIAL: Record<Filial, string> = { Matriz: 'RS', 'Filial SP': 'SP', 'Filial RJ': 'RJ', 'Filial MG': 'MG', 'Filial PE': 'PE' }
 
 export interface Lance {
@@ -73,7 +73,7 @@ export interface ResultadoLeilao {
   semLeitura: TabelaLida[]
 }
 
-export function leiloar(lidas: TabelaLida[], cep: number, uf: string, peso: number, valorNf: number, ufMatriz: string): ResultadoLeilao {
+export function leiloar(lidas: TabelaLida[], cep: number, uf: string, peso: number, valorNf: number): ResultadoLeilao {
   const lances: Lance[] = []
   const naoAtendem: TabelaLida[] = []
   const semLeitura: TabelaLida[] = []
@@ -83,7 +83,7 @@ export function leiloar(lidas: TabelaLida[], cep: number, uf: string, peso: numb
       continue
     }
     const filial = filialDoMetodo(l.metodo.metodo_id)
-    const icmsPct = aliquotaIcms(filial === 'Matriz' ? ufMatriz : UF_FILIAL[filial], uf)
+    const icmsPct = aliquotaIcms(UF_FILIAL[filial], uf)
     const frete = simularFrete(l.lida, cep, peso, valorNf, icmsPct, true)
     if (frete) lances.push({ metodo: l.metodo, filial, tabela: l.tabela, frete, icmsPct })
     else naoAtendem.push(l)
