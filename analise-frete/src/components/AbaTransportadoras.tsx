@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
+import CoberturaTabelas from './CoberturaTabelas'
 import LeilaoFrete from './LeilaoFrete'
 import { enviarArquivoTabela, linkArquivoTabela, listarTransportadoras } from '../lib/dados'
 import { dataHora, num } from '../lib/formato'
@@ -321,6 +322,8 @@ export default function AbaTransportadoras({ email }: { email: string }) {
           </div>
         )}
       </div>
+
+      {metodos.length > 0 && <CoberturaTabelas metodos={metodos} tabelas={tabelas} />}
 
       {toast && <div className="toast">{toast}</div>}
     </>
