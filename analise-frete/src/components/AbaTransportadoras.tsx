@@ -104,7 +104,7 @@ export default function AbaTransportadoras({ email }: { email: string }) {
       <h2>Transportadoras</h2>
       <p className="suave" style={{ maxWidth: 820 }}>
         Todos os métodos de entrega cadastrados em Minhas Transportadoras, na Intelipost, com a tabela de frete em vigência de cada um. Clique
-        em <b>Tabela de frete</b> para ver a tabela vigente, as históricas e o arquivo guardado no KiwiSystem.
+        em <b>Tabela de frete</b> para ver a tabela vigente e o arquivo guardado no KiwiSystem.
       </p>
 
       <div className="kpis">
@@ -189,7 +189,6 @@ export default function AbaTransportadoras({ email }: { email: string }) {
                 {visiveis.map((m) => {
                   const lista = porMetodo.get(m.metodo_id) ?? []
                   const vig = lista.filter((t) => t.vigente)
-                  const hist = lista.filter((t) => !t.vigente)
                   const abrir = aberto === m.metodo_id
                   return (
                     <Fragment key={m.metodo_id}>
@@ -253,24 +252,6 @@ export default function AbaTransportadoras({ email }: { email: string }) {
                               </table>
                             ) : (
                               <p className="suave">Nenhuma tabela em vigência na Intelipost para este método.</p>
-                            )}
-                            {hist.length > 0 && (
-                              <details style={{ marginTop: 10 }}>
-                                <summary>Tabelas históricas ({hist.length})</summary>
-                                <table className="sub">
-                                  <thead>
-                                    <tr>
-                                      <th className="num">ID</th>
-                                      <th>Arquivo</th>
-                                      <th>CEP de origem</th>
-                                      <th>Início da vigência</th>
-                                      <th>Última atualização</th>
-                                      <th />
-                                    </tr>
-                                  </thead>
-                                  <tbody>{hist.map(linhaTabela)}</tbody>
-                                </table>
-                              </details>
                             )}
                           </td>
                         </tr>
