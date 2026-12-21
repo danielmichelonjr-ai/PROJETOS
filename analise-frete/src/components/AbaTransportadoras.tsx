@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
+import LeilaoFrete from './LeilaoFrete'
 import { enviarArquivoTabela, linkArquivoTabela, listarTransportadoras } from '../lib/dados'
 import { dataHora, num } from '../lib/formato'
 import { FILIAIS, filialDoMetodo, logoMetodo, type Filial } from '../lib/prazosManuseio'
@@ -179,6 +180,8 @@ export default function AbaTransportadoras({ email }: { email: string }) {
           <div className="valor" style={{ fontSize: '1.1rem' }}>{ultimaColeta ? dataHora(ultimaColeta) : '—'}</div>
         </div>
       </div>
+
+      {metodos.length > 0 && <LeilaoFrete metodos={metodos} tabelas={tabelas} />}
 
       <div className="card">
         <div className="linha">

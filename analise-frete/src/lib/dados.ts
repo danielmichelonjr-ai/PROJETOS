@@ -467,6 +467,14 @@ export async function linkArquivoTabela(caminho: string): Promise<string> {
   return data.signedUrl
 }
 
+/** Arquivo da tabela guardado no KiwiSystem, para ler o conteúdo. */
+export async function baixarArquivoTabela(caminho: string): Promise<File> {
+  if (!supabase) throw new Error('Supabase não configurado.')
+  const { data, error } = await supabase.storage.from(BUCKET_TABELAS).download(caminho)
+  if (error) throw new Error(error.message)
+  return new File([data], caminho.split('/').pop() || 'tabela.xlsx')
+}
+
 // ---------- Armazenamento local (modo demonstração) ----------
 
 function lerLocal<T>(chave: string, padrao: T): T {
