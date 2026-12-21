@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useState } from 'react'
 import { baseCidades } from '../lib/cidades'
-import { normalizarCep, ufDoCep, UFS } from '../lib/cep'
+import { normalizarCep, ufDoCep } from '../lib/cep'
 import { moeda, num } from '../lib/formato'
 import { leiloar, lerTabelasVigentes, type ResultadoLeilao, type TabelaLida } from '../lib/leilao'
 import { FILIAIS, filialDoMetodo, logoMetodo, type Filial } from '../lib/prazosManuseio'
@@ -9,13 +9,11 @@ import type { MetodoTransportadora, TabelaFrete } from '../lib/transportadoras'
 // Leilão de frete: o mesmo pedido cotado em todas as tabelas vigentes guardadas no KiwiSystem.
 
 const lerNum = (s: string) => Number(s.replace(/\./g, '').replace(',', '.')) || 0
-const CHAVE_UF_MATRIZ = 'leilao_uf_matriz_v2'
 
 export default function LeilaoFrete({ metodos, tabelas }: { metodos: MetodoTransportadora[]; tabelas: TabelaFrete[] }) {
   const [cep, setCep] = useState('')
   const [peso, setPeso] = useState('10')
   const [valor, setValor] = useState('1000')
-  const [ufMatriz, setUfMatriz] = useState(() => localStorage.getItem(CHAVE_UF_MATRIZ) || 'RS')
   const [filial, setFilial] = useState<Filial | 'todas'>('todas')
   const [comInativos, setComInativos] = useState(false)
   const [lidas, setLidas] = useState<TabelaLida[] | null>(null)
@@ -23,8 +21,6 @@ export default function LeilaoFrete({ metodos, tabelas }: { metodos: MetodoTrans
   const [erro, setErro] = useState('')
   const [res, setRes] = useState<(ResultadoLeilao & { cep: number; uf: string; cidade: string }) | null>(null)
   const [aberto, setAberto] = useState<number | null>(null)
-
-  useEffect(() => localStorage.setItem(CHAVE_UF_MATRIZ, ufMatriz), [ufMatriz])
 
   const comArquivo = tabelas.filter((t) => t.vigente && t.storage_path).length
 
@@ -46,7 +42,7 @@ export default function LeilaoFrete({ metodos, tabelas }: { metodos: MetodoTrans
       const base = await baseCidades().catch(() => null)
       const n = Number(c)
       const cid = base?.linhas.find((x) => x[2] <= n && x[3] >= n)
-      setRes({ ...leiloar(usar, n, uf, p, lerNum(valor), ufMatriz), cep: n, uf, cidade: cid ? cid[1] : '' })
+      setRes({ ...leiloar(usar, n, uf, p, lerNum(valor)), cep: n, uf, cidade: cid ? cid[1] : '' })
       setAberto(null)
     } catch (e) {
       setLendo('')
@@ -62,7 +58,7 @@ export default function LeilaoFrete({ metodos, tabelas }: { metodos: MetodoTrans
       <h3 style={{ marginTop: 0 }}>Leilão de frete</h3>
       <p className="suave" style={{ marginTop: 0 }}>
         Cota o mesmo pedido em todas as tabelas vigentes guardadas no KiwiSystem ({num(comArquivo)}) e mostra quem atende o CEP, do menor para o maior custo. O
-        cálculo é o mesmo da Competitividade: faixa de peso ou excedente, mínimo, ad valorem, taxas e ICMS por dentro quando a tabela diz que não está incluso.
+        cálculo é o mesmo da Competitividade: faixa de peso ou excedente, mínimo, ad valorem, taxas e ICMS por dentro quando a tabela diz que não está incluso, com a alíquota do estado de onde sai cada método (Matriz no RS, filiais no próprio estado).
       </p>
       <div className="linha" style={{ alignItems: 'flex-end' }}>
         <div className="campo" style={{ width: 130 }}>
@@ -76,14 +72,6 @@ export default function LeilaoFrete({ metodos, tabelas }: { metodos: MetodoTrans
         <div className="campo" style={{ width: 130 }}>
           <label>Valor da nota (R$)</label>
           <input value={valor} onChange={(e) => setValor(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && cotar()} />
-        </div>
-        <div className="campo" style={{ width: 120 }}>
-          <label title="Usada na alíquota de ICMS das tabelas da Matriz que não trazem o ICMS incluso">UF da Matriz</label>
-          <select value={ufMatriz} onChange={(e) => setUfMatriz(e.target.value)}>
-            {UFS.slice().sort().map((u) => (
-              <option key={u}>{u}</option>
-            ))}
-          </select>
         </div>
         <div className="campo" style={{ width: 150 }}>
           <label>Origem</label>
