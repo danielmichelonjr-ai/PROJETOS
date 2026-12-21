@@ -33,12 +33,35 @@ function cobertos(faixas: Faixa[], a: number, b: number): number {
   return n
 }
 
+/** Partes de [a, b] que estão dentro e fora das faixas unidas. */
+function partes(faixas: Faixa[], a: number, b: number): { dentro: Faixa[]; fora: Faixa[] } {
+  const dentro: Faixa[] = []
+  const fora: Faixa[] = []
+  let cur = a
+  for (const [x, y] of faixas) {
+    if (y < a) continue
+    if (x > b) break
+    if (x > cur) fora.push([cur, Math.min(b, x - 1)])
+    const i = Math.max(cur, x)
+    const f = Math.min(b, y)
+    if (f >= i) dentro.push([i, f])
+    cur = Math.max(cur, f + 1)
+    if (cur > b) break
+  }
+  if (cur <= b) fora.push([cur, b])
+  return { dentro, fora }
+}
+
 export interface CidadeCobertura {
   uf: string
   cidade: string
   faixas: Faixa[]
   /** Fração das faixas de CEP do município que cai em alguma tabela (0 a 1). */
   pct: number
+  /** Partes da faixa do município que estão em alguma tabela. */
+  naTabela: Faixa[]
+  /** Partes da faixa do município que nenhuma tabela atende. */
+  faltando: Faixa[]
   /** Métodos que atendem ao menos parte do município. */
   metodos: string[]
 }
@@ -78,7 +101,8 @@ function analisar(origem: CoberturaOrigem['origem'], lidas: TabelaLida[], munici
     const total = m.faixas.reduce((s, [a, b]) => s + b - a + 1, 0)
     const cob = m.faixas.reduce((s, [a, b]) => s + cobertos(todas, a, b), 0)
     const metodos = porMetodo.filter((p) => m.faixas.some(([a, b]) => cobertos(p.faixas, a, b) > 0)).map((p) => p.nome)
-    cidades.push({ uf: m.uf, cidade: m.cidade, faixas: m.faixas, pct: total ? cob / total : 0, metodos })
+    const pts = m.faixas.map(([a, b]) => partes(todas, a, b))
+    cidades.push({ uf: m.uf, cidade: m.cidade, faixas: m.faixas, pct: total ? cob / total : 0, naTabela: pts.flatMap((p) => p.dentro), faltando: pts.flatMap((p) => p.fora), metodos })
   }
   const porUfMap = new Map<string, ResumoUf>()
   for (const c of cidades) {
