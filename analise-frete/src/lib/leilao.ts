@@ -57,7 +57,7 @@ export async function lerTabelasVigentes(
 }
 
 /** UF de onde sai cada filial, para a alíquota de ICMS quando a tabela não traz o ICMS incluso. */
-export const UF_FILIAL: Record<Filial, string> = { Matriz: 'SP', 'Filial SP': 'SP', 'Filial RJ': 'RJ', 'Filial MG': 'MG', 'Filial PE': 'PE' }
+export const UF_FILIAL: Record<Filial, string> = { Matriz: 'RS', 'Filial SP': 'SP', 'Filial RJ': 'RJ', 'Filial MG': 'MG', 'Filial PE': 'PE' }
 
 export interface Lance {
   metodo: MetodoTransportadora
