@@ -100,17 +100,20 @@ const BYTES_POR_ARQUIVO = 9.5 * 1024 * 1024
 
 export interface ArquivoVtex {
   nome: string
+  dados: Uint8Array
   abas: number
   bytes: number
   zip: boolean
 }
 
+const nomeDeArquivo = (s: string) => s.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim()
+
 /**
- * Baixa a tabela VTEX em Excel 97-2003 (.xls), que é o formato que a importação da VTEX aceita. Acima de 65.535 linhas,
+ * Monta a tabela VTEX em Excel 97-2003 (.xls), que é o formato que a importação da VTEX aceita. Acima de 65.535 linhas,
  * usa mais de uma aba no mesmo arquivo (a VTEX aceita várias abas). Se passar de ~9,5 MB, entrega o .xls dentro de um
  * .zip, que a VTEX também aceita (help.vtex.com, "Shipping rate template").
  */
-export async function baixarXlsVtex(nomeBase: string, nomeAba: string, linhas: LinhaVtex[]): Promise<ArquivoVtex> {
+export async function gerarArquivoVtex(nomeBase: string, nomeAba: string, linhas: LinhaVtex[]): Promise<ArquivoVtex> {
   const XLSX = await import('xlsx')
   const wb = XLSX.utils.book_new()
   const base = nomeAba.replace(/[\\/?*[\]:]/g, ' ').trim().slice(0, 25) || 'Tabela'
@@ -127,17 +130,27 @@ export async function baixarXlsVtex(nomeBase: string, nomeAba: string, linhas: L
     }
     XLSX.utils.book_append_sheet(wb, ws, abas > 1 ? `${base} ${p + 1}` : base)
   }
+  const nome = nomeDeArquivo(nomeBase)
   const xls = new Uint8Array(XLSX.write(wb, { bookType: 'biff8', type: 'array' }) as ArrayBuffer)
   const zip = xls.byteLength > BYTES_POR_ARQUIVO
-  const dados = zip ? await zipar(`${nomeBase}.xls`, xls) : xls
-  const nome = `${nomeBase}.${zip ? 'zip' : 'xls'}`
-  const url = URL.createObjectURL(new Blob([dados.buffer as ArrayBuffer], { type: zip ? 'application/zip' : 'application/vnd.ms-excel' }))
+  const dados = zip ? await zipar([{ nome: `${nome}.xls`, dados: xls }]) : xls
+  return { nome: `${nome}.${zip ? 'zip' : 'xls'}`, dados, abas, bytes: dados.byteLength, zip }
+}
+
+export function baixarBytes(nome: string, dados: Uint8Array) {
+  const tipo = /\.zip$/i.test(nome) ? 'application/zip' : 'application/vnd.ms-excel'
+  const url = URL.createObjectURL(new Blob([dados.buffer as ArrayBuffer], { type: tipo }))
   const a = document.createElement('a')
   a.href = url
   a.download = nome
   a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 2000)
-  return { nome, abas, bytes: dados.byteLength, zip }
+  setTimeout(() => URL.revokeObjectURL(url), 5000)
+}
+
+export async function baixarXlsVtex(nomeBase: string, nomeAba: string, linhas: LinhaVtex[]): Promise<ArquivoVtex> {
+  const arq = await gerarArquivoVtex(nomeBase, nomeAba, linhas)
+  baixarBytes(arq.nome, arq.dados)
+  return arq
 }
 
 let tabelaCrc: Uint32Array | null = null
@@ -155,45 +168,60 @@ function crc32(d: Uint8Array): number {
   return (c ^ 0xffffffff) >>> 0
 }
 
-/** Zip com um arquivo só, comprimido com o deflate do próprio navegador. */
-async function zipar(nome: string, dados: Uint8Array): Promise<Uint8Array> {
-  const comp = new Uint8Array(await new Response(new Blob([dados.buffer as ArrayBuffer]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer())
-  const nomeB = new TextEncoder().encode(nome)
-  const crc = crc32(dados)
+/**
+ * Monta um .zip com os arquivos. Comprime com o deflate do próprio navegador; arquivo que já é .zip vai guardado sem
+ * comprimir de novo.
+ */
+export async function zipar(arquivos: { nome: string; dados: Uint8Array }[]): Promise<Uint8Array> {
   const agora = new Date()
   const hora = (agora.getHours() << 11) | (agora.getMinutes() << 5) | (agora.getSeconds() >> 1)
   const dia = ((agora.getFullYear() - 1980) << 9) | ((agora.getMonth() + 1) << 5) | agora.getDate()
-  const local = new DataView(new ArrayBuffer(30))
-  local.setUint32(0, 0x04034b50, true)
-  local.setUint16(4, 20, true)
-  local.setUint16(6, 0x0800, true) // nome em UTF-8
-  local.setUint16(8, 8, true)
-  local.setUint16(10, hora, true)
-  local.setUint16(12, dia, true)
-  local.setUint32(14, crc, true)
-  local.setUint32(18, comp.length, true)
-  local.setUint32(22, dados.length, true)
-  local.setUint16(26, nomeB.length, true)
-  const central = new DataView(new ArrayBuffer(46))
-  central.setUint32(0, 0x02014b50, true)
-  central.setUint16(4, 20, true)
-  central.setUint16(6, 20, true)
-  central.setUint16(8, 0x0800, true)
-  central.setUint16(10, 8, true)
-  central.setUint16(12, hora, true)
-  central.setUint16(14, dia, true)
-  central.setUint32(16, crc, true)
-  central.setUint32(20, comp.length, true)
-  central.setUint32(24, dados.length, true)
-  central.setUint16(28, nomeB.length, true)
-  const offCentral = 30 + nomeB.length + comp.length
+  const locais: Uint8Array[] = []
+  const centrais: Uint8Array[] = []
+  let off = 0
+  for (const f of arquivos) {
+    const guardar = /\.zip$/i.test(f.nome)
+    const comp = guardar
+      ? f.dados
+      : new Uint8Array(await new Response(new Blob([f.dados.buffer as ArrayBuffer]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer())
+    const nomeB = new TextEncoder().encode(f.nome)
+    const crc = crc32(f.dados)
+    const local = new DataView(new ArrayBuffer(30))
+    local.setUint32(0, 0x04034b50, true)
+    local.setUint16(4, 20, true)
+    local.setUint16(6, 0x0800, true) // nome em UTF-8
+    local.setUint16(8, guardar ? 0 : 8, true)
+    local.setUint16(10, hora, true)
+    local.setUint16(12, dia, true)
+    local.setUint32(14, crc, true)
+    local.setUint32(18, comp.length, true)
+    local.setUint32(22, f.dados.length, true)
+    local.setUint16(26, nomeB.length, true)
+    const central = new DataView(new ArrayBuffer(46))
+    central.setUint32(0, 0x02014b50, true)
+    central.setUint16(4, 20, true)
+    central.setUint16(6, 20, true)
+    central.setUint16(8, 0x0800, true)
+    central.setUint16(10, guardar ? 0 : 8, true)
+    central.setUint16(12, hora, true)
+    central.setUint16(14, dia, true)
+    central.setUint32(16, crc, true)
+    central.setUint32(20, comp.length, true)
+    central.setUint32(24, f.dados.length, true)
+    central.setUint16(28, nomeB.length, true)
+    central.setUint32(42, off, true)
+    locais.push(new Uint8Array(local.buffer), nomeB, comp)
+    centrais.push(new Uint8Array(central.buffer), nomeB)
+    off += 30 + nomeB.length + comp.length
+  }
+  const tamCentral = centrais.reduce((s, p) => s + p.length, 0)
   const fim = new DataView(new ArrayBuffer(22))
   fim.setUint32(0, 0x06054b50, true)
-  fim.setUint16(8, 1, true)
-  fim.setUint16(10, 1, true)
-  fim.setUint32(12, 46 + nomeB.length, true)
-  fim.setUint32(16, offCentral, true)
-  const partes = [new Uint8Array(local.buffer), nomeB, comp, new Uint8Array(central.buffer), nomeB, new Uint8Array(fim.buffer)]
+  fim.setUint16(8, arquivos.length, true)
+  fim.setUint16(10, arquivos.length, true)
+  fim.setUint32(12, tamCentral, true)
+  fim.setUint32(16, off, true)
+  const partes = [...locais, ...centrais, new Uint8Array(fim.buffer)]
   const out = new Uint8Array(partes.reduce((s, p) => s + p.length, 0))
   let o = 0
   for (const p of partes) {

@@ -5,12 +5,15 @@ import { baixarArquivoTabela, enviarArquivoTabela, linkArquivoTabela, listarPraz
 import { UF_FILIAL } from '../lib/leilao'
 import { lerArquivo } from '../lib/planilha'
 import { lerTabelaIntelipost, type TabelaIntelipost } from '../lib/tabelaIntelipost'
-import { baixarXlsVtex, converterParaVtex } from '../lib/vtex'
+import { baixarBytes, converterParaVtex, gerarArquivoVtex, zipar } from '../lib/vtex'
+import type { PrazoMetodo } from '../lib/prazosManuseio'
 import { dataHora, num } from '../lib/formato'
 import { FILIAIS, filialDoMetodo, logoMetodo, type Filial } from '../lib/prazosManuseio'
 import { agruparTabelas, cepBr, dataBr, linkContratos, type MetodoTransportadora, type TabelaFrete } from '../lib/transportadoras'
 
 type Filtro = 'ativos' | 'inativos' | 'todos'
+
+const mb = (b: number) => (b / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })
 
 const semAcento = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 
@@ -24,6 +27,7 @@ export default function AbaTransportadoras({ email }: { email: string }) {
   const [aberto, setAberto] = useState<number | null>(null)
   const [enviando, setEnviando] = useState<number | null>(null)
   const [convertendo, setConvertendo] = useState<number | null>(null)
+  const [lote, setLote] = useState<{ feitas: number; total: number } | null>(null)
   const [toast, setToast] = useState('')
 
   useEffect(() => {
@@ -120,35 +124,81 @@ export default function AbaTransportadoras({ email }: { email: string }) {
     }
   }
 
-  /** Converte a tabela guardada (modelo Intelipost) para o modelo de importação da VTEX e baixa em .xls. */
+  /** Lê a tabela guardada (modelo Intelipost) e monta o arquivo no modelo de importação da VTEX. */
+  async function converterVtex(t: TabelaFrete, prazos: PrazoMetodo[]) {
+    const abas = await lerArquivo(await baixarArquivoTabela(t.storage_path!))
+    let lida: TabelaIntelipost | null = null
+    let erro = 'Arquivo sem abas.'
+    for (const a of abas) {
+      try {
+        lida = lerTabelaIntelipost(a.linhas, t.arquivo)
+        break
+      } catch (e) {
+        erro = (e as Error).message
+      }
+    }
+    if (!lida) throw new Error(erro)
+    const metodo = metodos.find((m) => m.metodo_id === t.metodo_id)
+    const nome = (metodo?.metodo ?? t.arquivo.replace(/\.[^.]+$/, '')).trim()
+    // Prazo da VTEX já com o manuseio: soma o prazo adicional do método (aba Prazos de Manuseio).
+    const manuseio = prazos.find((p) => p.metodo_id === t.metodo_id)?.prazo_atual ?? null
+    const conv = converterParaVtex(lida, UF_FILIAL[filialDoMetodo(t.metodo_id)], manuseio ?? 0)
+    const arq = await gerarArquivoVtex(`VTEX - ${nome} - ${t.contrato_id}`, nome.toUpperCase(), conv.linhas)
+    return { arq, conv, manuseio }
+  }
+
+  /** Converte uma tabela e baixa o arquivo VTEX. */
   async function baixarVtex(t: TabelaFrete) {
     setConvertendo(t.contrato_id)
     try {
-      const abas = await lerArquivo(await baixarArquivoTabela(t.storage_path!))
-      let lida: TabelaIntelipost | null = null
-      let erro = 'Arquivo sem abas.'
-      for (const a of abas) {
-        try {
-          lida = lerTabelaIntelipost(a.linhas, t.arquivo)
-          break
-        } catch (e) {
-          erro = (e as Error).message
-        }
-      }
-      if (!lida) throw new Error(erro)
-      const metodo = metodos.find((m) => m.metodo_id === t.metodo_id)
-      const nome = (metodo?.metodo ?? t.arquivo.replace(/\.[^.]+$/, '')).trim()
-      // Prazo da VTEX já com o manuseio: soma o prazo adicional do método (aba Prazos de Manuseio).
-      const manuseio = (await listarPrazosManuseio()).find((p) => p.metodo_id === t.metodo_id)?.prazo_atual ?? null
-      const conv = converterParaVtex(lida, UF_FILIAL[filialDoMetodo(t.metodo_id)], manuseio ?? 0)
-      const arq = await baixarXlsVtex(`VTEX - ${nome} - ${t.contrato_id}`, nome.toUpperCase(), conv.linhas)
+      const { arq, conv, manuseio } = await converterVtex(t, await listarPrazosManuseio())
+      baixarBytes(arq.nome, arq.dados)
       setToast(
-        `Tabela VTEX gerada: ${num(conv.linhas.length)} linhas (${num(conv.linhasSemJuntar)} antes de juntar faixas repetidas), pesos até ${num(conv.faixasPeso[conv.faixasPeso.length - 1])} kg${arq.abas > 1 ? ` em ${arq.abas} abas` : ''}; arquivo de ${(arq.bytes / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB${arq.zip ? ' compactado em .zip (a VTEX aceita .zip; acima de 10 MB em .xls ela recusa)' : ''}. ${manuseio === null ? 'Método sem manuseio cadastrado: prazo só da tabela.' : `Prazo da tabela + ${manuseio} dia(s) de manuseio.`}`,
+        `Tabela VTEX gerada: ${num(conv.linhas.length)} linhas (${num(conv.linhasSemJuntar)} antes de juntar faixas repetidas), pesos até ${num(conv.faixasPeso[conv.faixasPeso.length - 1])} kg${arq.abas > 1 ? ` em ${arq.abas} abas` : ''}; arquivo de ${mb(arq.bytes)} MB${arq.zip ? ' compactado em .zip (a VTEX aceita .zip; acima de 10 MB em .xls ela recusa)' : ''}. ${manuseio === null ? 'Método sem manuseio cadastrado: prazo só da tabela.' : `Prazo da tabela + ${manuseio} dia(s) de manuseio.`}`,
       )
     } catch (e) {
       setToast(`Não consegui converter: ${(e as Error).message}`)
     } finally {
       setConvertendo(null)
+    }
+  }
+
+  /**
+   * Converte de uma vez as tabelas vigentes dos métodos que estão na lista (respeita os filtros de situação, filial e busca)
+   * e baixa um .zip só. Dentro dele, cada tabela é um .xls, ou um .zip quando o .xls passa do limite de 10 MB da VTEX.
+   */
+  async function baixarTodasVtex() {
+    const ids = new Set(visiveis.map((m) => m.metodo_id))
+    const alvo = tabelas.filter((t) => t.vigente && t.storage_path && ids.has(t.metodo_id))
+    if (!alvo.length) return setToast('Nenhuma tabela vigente guardada nos métodos da lista.')
+    setLote({ feitas: 0, total: alvo.length })
+    try {
+      const prazos = await listarPrazosManuseio()
+      const arquivos: { nome: string; dados: Uint8Array }[] = []
+      const falhas: string[] = []
+      const semManuseio: string[] = []
+      for (const t of alvo) {
+        try {
+          const { arq, manuseio } = await converterVtex(t, prazos)
+          arquivos.push({ nome: arq.nome, dados: arq.dados })
+          if (manuseio === null) semManuseio.push(String(t.metodo_id))
+        } catch (e) {
+          falhas.push(`${t.contrato_id} (${(e as Error).message})`)
+        }
+        setLote({ feitas: arquivos.length + falhas.length, total: alvo.length })
+      }
+      if (arquivos.length) {
+        const hoje = new Date().toLocaleDateString('pt-BR').replace(/\//g, '-')
+        baixarBytes(`Tabelas VTEX ${hoje}.zip`, await zipar(arquivos))
+      }
+      const partes = [`${num(arquivos.length)} tabela(s) convertida(s) para o modelo VTEX em um .zip.`]
+      const grandes = arquivos.filter((a) => a.nome.endsWith('.zip')).length
+      if (grandes) partes.push(`${num(grandes)} delas passaram de 10 MB e estão como .zip dentro do arquivo (suba o .zip direto na VTEX).`)
+      if (semManuseio.length) partes.push(`Sem prazo de manuseio cadastrado (prazo só da tabela): métodos ${semManuseio.join(', ')}.`)
+      if (falhas.length) partes.push(`Falharam: ${falhas.join('; ')}.`)
+      setStatus({ tipo: falhas.length ? 'erro' : 'ok', texto: partes.join(' ') })
+    } finally {
+      setLote(null)
     }
   }
 
@@ -169,7 +219,7 @@ export default function AbaTransportadoras({ email }: { email: string }) {
         )}{' '}
         {t.storage_path && (
           <>
-            <button className="btn" disabled={convertendo !== null} onClick={() => baixarVtex(t)} title="Converte esta tabela para o modelo de importação da VTEX (Excel 97-2003, pesos em gramas, faixas de 200 em 200 kg até 900 kg pelo excedente, taxas sobre a nota com NF de R$ 1.000)">
+            <button className="btn" disabled={convertendo !== null || lote !== null} onClick={() => baixarVtex(t)} title="Converte esta tabela para o modelo de importação da VTEX (Excel 97-2003, pesos em gramas, faixas de 200 em 200 kg até 900 kg pelo excedente, taxas sobre a nota com NF de R$ 1.000)">
               {convertendo === t.contrato_id ? 'Convertendo…' : 'Baixar VTEX'}
             </button>{' '}
           </>
@@ -195,6 +245,14 @@ export default function AbaTransportadoras({ email }: { email: string }) {
           <input type="file" accept=".xlsx,.xls,.csv" multiple hidden onChange={(e) => (enviarVarias(e.target.files), (e.target.value = ''))} />
           Enviar várias tabelas
         </label>
+        <button
+          className="btn"
+          disabled={lote !== null || convertendo !== null}
+          onClick={baixarTodasVtex}
+          title="Converte para o modelo VTEX as tabelas vigentes dos métodos que estão na lista abaixo (segue os filtros) e baixa tudo num .zip"
+        >
+          {lote ? `Convertendo ${lote.feitas} de ${lote.total}…` : 'Baixar todas no modelo VTEX'}
+        </button>
         <span className="suave">
           Selecione de uma vez os arquivos baixados da Intelipost. Cada um vai para o método certo pelo ID do contrato no nome; os que não são vigentes ficam de fora.
         </span>
