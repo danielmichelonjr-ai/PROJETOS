@@ -38,7 +38,7 @@ export default function AbaTransportadoras({ email }: { email: string }) {
 
   useEffect(() => {
     if (!toast) return
-    const t = setTimeout(() => setToast(''), 3500)
+    const t = setTimeout(() => setToast(''), /^Tabela VTEX/.test(toast) ? 12000 : 3500)
     return () => clearTimeout(t)
   }, [toast])
 
@@ -141,9 +141,9 @@ export default function AbaTransportadoras({ email }: { email: string }) {
       // Prazo da VTEX já com o manuseio: soma o prazo adicional do método (aba Prazos de Manuseio).
       const manuseio = (await listarPrazosManuseio()).find((p) => p.metodo_id === t.metodo_id)?.prazo_atual ?? null
       const conv = converterParaVtex(lida, UF_FILIAL[filialDoMetodo(t.metodo_id)], manuseio ?? 0)
-      const partes = await baixarXlsVtex(`VTEX - ${nome} - ${t.contrato_id}`, nome.toUpperCase(), conv.linhas)
+      const arq = await baixarXlsVtex(`VTEX - ${nome} - ${t.contrato_id}`, nome.toUpperCase(), conv.linhas)
       setToast(
-        `Tabela VTEX gerada: ${num(conv.faixasCep)} faixas de CEP × ${conv.faixasPeso.length} faixas de peso (até ${num(conv.faixasPeso[conv.faixasPeso.length - 1])} kg) = ${num(conv.linhas.length)} linhas${partes > 1 ? `, em ${partes} arquivos` : ''}.`,
+        `Tabela VTEX gerada: ${num(conv.linhas.length)} linhas (${num(conv.linhasSemJuntar)} antes de juntar faixas repetidas), pesos até ${num(conv.faixasPeso[conv.faixasPeso.length - 1])} kg${arq.abas > 1 ? ` em ${arq.abas} abas` : ''}; arquivo de ${(arq.bytes / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB${arq.zip ? ' compactado em .zip (a VTEX aceita .zip; acima de 10 MB em .xls ela recusa)' : ''}. ${manuseio === null ? 'Método sem manuseio cadastrado: prazo só da tabela.' : `Prazo da tabela + ${manuseio} dia(s) de manuseio.`}`,
       )
     } catch (e) {
       setToast(`Não consegui converter: ${(e as Error).message}`)

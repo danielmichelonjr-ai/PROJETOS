@@ -42,10 +42,14 @@ export const NF_REFERENCIA_VTEX = 1000
 const r2 = (x: number) => Math.round(x * 100) / 100
 const cep8 = (c: number) => String(c).padStart(8, '0')
 
+export type LinhaVtex = (string | number | null)[]
+
 export interface ConversaoVtex {
-  linhas: (string | number)[][]
+  linhas: LinhaVtex[]
   faixasCep: number
   faixasPeso: number[]
+  /** Linhas antes de juntar faixas repetidas (CEPs vizinhos com os mesmos valores e pesos vizinhos com o mesmo preço). */
+  linhasSemJuntar: number
 }
 
 /**
@@ -53,29 +57,65 @@ export interface ConversaoVtex {
  * excedente, mínimo, ad valorem e taxas com nota fixa de R$ 1.000, e ICMS por dentro quando a tabela não traz o ICMS
  * incluso, com a alíquota da origem do método). PricePercent fica 0: as taxas sobre a nota já estão no valor.
  * O prazo é o da tabela somado ao prazo adicional (manuseio) do método, da aba Prazos de Manuseio.
+ *
+ * Para caber no limite de 10 MB da importação da VTEX, junta sem perder informação: faixas de peso seguidas com o mesmo
+ * preço viram uma só, e faixas de CEP seguidas (sem buraco entre elas) com o mesmo prazo e os mesmos preços viram uma só.
  */
 export function converterParaVtex(t: TabelaIntelipost, ufOrigem: string, diasManuseio = 0): ConversaoVtex {
   const faixas = faixasPesoVtex(t.pesos)
-  const linhas: (string | number)[][] = []
+  // Cada faixa de CEP vira uma lista de [peso inicial, peso final, preço] já com pesos iguais juntados.
+  const grupos: { cepi: number; cepf: number; prazo: string; pesos: [number, number, number][]; chave: string }[] = []
+  let linhasSemJuntar = 0
   for (const l of t.linhas) {
     const icmsPct = aliquotaIcms(ufOrigem, l.uf)
     const prazo = `${Math.max(0, Math.round(l.prazo + diasManuseio))}.00:00:00`
+    const pesos: [number, number, number][] = []
     let inicio = 0
     for (const kg of faixas) {
       const f = simularFrete(t, l.cepi, kg, NF_REFERENCIA_VTEX, icmsPct)
       const fim = Math.round(kg * 1000)
-      if (f) linhas.push([cep8(l.cepi), cep8(l.cepf), '', inicio, fim, r2(f.total), 0, 0, 9999999999, prazo, 'BRA', 0])
+      if (f) {
+        linhasSemJuntar++
+        const preco = r2(f.total)
+        const ult = pesos[pesos.length - 1]
+        if (ult && ult[2] === preco && ult[1] + 1 === inicio) ult[1] = fim
+        else pesos.push([inicio, fim, preco])
+      }
       inicio = fim + 1
     }
+    if (!pesos.length) continue
+    const chave = `${prazo}|${pesos.map((p) => p.join(',')).join(';')}`
+    const ant = grupos[grupos.length - 1]
+    if (ant && ant.chave === chave && ant.cepf + 1 === l.cepi) ant.cepf = l.cepf
+    else grupos.push({ cepi: l.cepi, cepf: l.cepf, prazo, pesos, chave })
   }
-  return { linhas, faixasCep: t.linhas.length, faixasPeso: faixas }
+  const linhas: LinhaVtex[] = []
+  for (const g of grupos)
+    for (const [ini, fim, preco] of g.pesos) linhas.push([cep8(g.cepi), cep8(g.cepf), null, ini, fim, preco, 0, 0, 9999999999, g.prazo, 'BRA', 0])
+  return { linhas, faixasCep: grupos.length, faixasPeso: faixas, linhasSemJuntar }
 }
 
-/** Baixa a tabela VTEX em Excel 97-2003 (.xls), que é o único formato que a importação da VTEX aceita. Acima de 65.535 linhas, divide em partes. */
-export async function baixarXlsVtex(nomeBase: string, nomeAba: string, linhas: (string | number)[][]) {
+/** Limite de tamanho do arquivo na importação da VTEX (10 MB), com folga. Acima disso a VTEX aceita o arquivo compactado em .zip. */
+const BYTES_POR_ARQUIVO = 9.5 * 1024 * 1024
+
+export interface ArquivoVtex {
+  nome: string
+  abas: number
+  bytes: number
+  zip: boolean
+}
+
+/**
+ * Baixa a tabela VTEX em Excel 97-2003 (.xls), que é o formato que a importação da VTEX aceita. Acima de 65.535 linhas,
+ * usa mais de uma aba no mesmo arquivo (a VTEX aceita várias abas). Se passar de ~9,5 MB, entrega o .xls dentro de um
+ * .zip, que a VTEX também aceita (help.vtex.com, "Shipping rate template").
+ */
+export async function baixarXlsVtex(nomeBase: string, nomeAba: string, linhas: LinhaVtex[]): Promise<ArquivoVtex> {
   const XLSX = await import('xlsx')
-  const partes = Math.max(1, Math.ceil(linhas.length / LINHAS_POR_ARQUIVO_XLS))
-  for (let p = 0; p < partes; p++) {
+  const wb = XLSX.utils.book_new()
+  const base = nomeAba.replace(/[\\/?*[\]:]/g, ' ').trim().slice(0, 25) || 'Tabela'
+  const abas = Math.max(1, Math.ceil(linhas.length / LINHAS_POR_ARQUIVO_XLS))
+  for (let p = 0; p < abas; p++) {
     const trecho = linhas.slice(p * LINHAS_POR_ARQUIVO_XLS, (p + 1) * LINHAS_POR_ARQUIVO_XLS)
     const ws = XLSX.utils.aoa_to_sheet([CABECALHO_VTEX, ...trecho])
     // Mesmas casas decimais do modelo da VTEX: PricePercent, PriceByExtraWeight e MinimumValueInsurance com 6 casas.
@@ -85,15 +125,80 @@ export async function baixarXlsVtex(nomeBase: string, nomeAba: string, linhas: (
         if (cel) cel.z = '0.000000'
       }
     }
-    const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, ws, nomeAba.replace(/[\\/?*[\]:]/g, ' ').slice(0, 31) || 'Tabela')
-    const buf = XLSX.write(wb, { bookType: 'biff8', type: 'array' })
-    const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.ms-excel' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${nomeBase}${partes > 1 ? ` - parte ${p + 1} de ${partes}` : ''}.xls`
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(url), 2000)
+    XLSX.utils.book_append_sheet(wb, ws, abas > 1 ? `${base} ${p + 1}` : base)
   }
-  return partes
+  const xls = new Uint8Array(XLSX.write(wb, { bookType: 'biff8', type: 'array' }) as ArrayBuffer)
+  const zip = xls.byteLength > BYTES_POR_ARQUIVO
+  const dados = zip ? await zipar(`${nomeBase}.xls`, xls) : xls
+  const nome = `${nomeBase}.${zip ? 'zip' : 'xls'}`
+  const url = URL.createObjectURL(new Blob([dados.buffer as ArrayBuffer], { type: zip ? 'application/zip' : 'application/vnd.ms-excel' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = nome
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 2000)
+  return { nome, abas, bytes: dados.byteLength, zip }
+}
+
+let tabelaCrc: Uint32Array | null = null
+function crc32(d: Uint8Array): number {
+  if (!tabelaCrc) {
+    tabelaCrc = new Uint32Array(256)
+    for (let n = 0; n < 256; n++) {
+      let c = n
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+      tabelaCrc[n] = c >>> 0
+    }
+  }
+  let c = 0xffffffff
+  for (let i = 0; i < d.length; i++) c = tabelaCrc[(c ^ d[i]) & 0xff] ^ (c >>> 8)
+  return (c ^ 0xffffffff) >>> 0
+}
+
+/** Zip com um arquivo só, comprimido com o deflate do próprio navegador. */
+async function zipar(nome: string, dados: Uint8Array): Promise<Uint8Array> {
+  const comp = new Uint8Array(await new Response(new Blob([dados.buffer as ArrayBuffer]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer())
+  const nomeB = new TextEncoder().encode(nome)
+  const crc = crc32(dados)
+  const agora = new Date()
+  const hora = (agora.getHours() << 11) | (agora.getMinutes() << 5) | (agora.getSeconds() >> 1)
+  const dia = ((agora.getFullYear() - 1980) << 9) | ((agora.getMonth() + 1) << 5) | agora.getDate()
+  const local = new DataView(new ArrayBuffer(30))
+  local.setUint32(0, 0x04034b50, true)
+  local.setUint16(4, 20, true)
+  local.setUint16(6, 0x0800, true) // nome em UTF-8
+  local.setUint16(8, 8, true)
+  local.setUint16(10, hora, true)
+  local.setUint16(12, dia, true)
+  local.setUint32(14, crc, true)
+  local.setUint32(18, comp.length, true)
+  local.setUint32(22, dados.length, true)
+  local.setUint16(26, nomeB.length, true)
+  const central = new DataView(new ArrayBuffer(46))
+  central.setUint32(0, 0x02014b50, true)
+  central.setUint16(4, 20, true)
+  central.setUint16(6, 20, true)
+  central.setUint16(8, 0x0800, true)
+  central.setUint16(10, 8, true)
+  central.setUint16(12, hora, true)
+  central.setUint16(14, dia, true)
+  central.setUint32(16, crc, true)
+  central.setUint32(20, comp.length, true)
+  central.setUint32(24, dados.length, true)
+  central.setUint16(28, nomeB.length, true)
+  const offCentral = 30 + nomeB.length + comp.length
+  const fim = new DataView(new ArrayBuffer(22))
+  fim.setUint32(0, 0x06054b50, true)
+  fim.setUint16(8, 1, true)
+  fim.setUint16(10, 1, true)
+  fim.setUint32(12, 46 + nomeB.length, true)
+  fim.setUint32(16, offCentral, true)
+  const partes = [new Uint8Array(local.buffer), nomeB, comp, new Uint8Array(central.buffer), nomeB, new Uint8Array(fim.buffer)]
+  const out = new Uint8Array(partes.reduce((s, p) => s + p.length, 0))
+  let o = 0
+  for (const p of partes) {
+    out.set(p, o)
+    o += p.length
+  }
+  return out
 }
