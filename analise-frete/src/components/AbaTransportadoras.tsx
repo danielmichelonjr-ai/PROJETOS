@@ -1,7 +1,11 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import CoberturaTabelas from './CoberturaTabelas'
 import LeilaoFrete from './LeilaoFrete'
-import { enviarArquivoTabela, linkArquivoTabela, listarTransportadoras } from '../lib/dados'
+import { baixarArquivoTabela, enviarArquivoTabela, linkArquivoTabela, listarTransportadoras } from '../lib/dados'
+import { UF_FILIAL } from '../lib/leilao'
+import { lerArquivo } from '../lib/planilha'
+import { lerTabelaIntelipost, type TabelaIntelipost } from '../lib/tabelaIntelipost'
+import { baixarXlsVtex, converterParaVtex } from '../lib/vtex'
 import { dataHora, num } from '../lib/formato'
 import { FILIAIS, filialDoMetodo, logoMetodo, type Filial } from '../lib/prazosManuseio'
 import { agruparTabelas, cepBr, dataBr, linkContratos, type MetodoTransportadora, type TabelaFrete } from '../lib/transportadoras'
@@ -19,6 +23,7 @@ export default function AbaTransportadoras({ email }: { email: string }) {
   const [busca, setBusca] = useState('')
   const [aberto, setAberto] = useState<number | null>(null)
   const [enviando, setEnviando] = useState<number | null>(null)
+  const [convertendo, setConvertendo] = useState<number | null>(null)
   const [toast, setToast] = useState('')
 
   useEffect(() => {
@@ -115,6 +120,36 @@ export default function AbaTransportadoras({ email }: { email: string }) {
     }
   }
 
+  /** Converte a tabela guardada (modelo Intelipost) para o modelo de importação da VTEX e baixa em .xls. */
+  async function baixarVtex(t: TabelaFrete) {
+    setConvertendo(t.contrato_id)
+    try {
+      const abas = await lerArquivo(await baixarArquivoTabela(t.storage_path!))
+      let lida: TabelaIntelipost | null = null
+      let erro = 'Arquivo sem abas.'
+      for (const a of abas) {
+        try {
+          lida = lerTabelaIntelipost(a.linhas, t.arquivo)
+          break
+        } catch (e) {
+          erro = (e as Error).message
+        }
+      }
+      if (!lida) throw new Error(erro)
+      const metodo = metodos.find((m) => m.metodo_id === t.metodo_id)
+      const nome = (metodo?.metodo ?? t.arquivo.replace(/\.[^.]+$/, '')).trim()
+      const conv = converterParaVtex(lida, UF_FILIAL[filialDoMetodo(t.metodo_id)])
+      const partes = await baixarXlsVtex(`VTEX - ${nome} - ${t.contrato_id}`, nome.toUpperCase(), conv.linhas)
+      setToast(
+        `Tabela VTEX gerada: ${num(conv.faixasCep)} faixas de CEP × ${conv.faixasPeso.length} faixas de peso (até ${num(conv.faixasPeso[conv.faixasPeso.length - 1])} kg) = ${num(conv.linhas.length)} linhas${partes > 1 ? `, em ${partes} arquivos` : ''}.`,
+      )
+    } catch (e) {
+      setToast(`Não consegui converter: ${(e as Error).message}`)
+    } finally {
+      setConvertendo(null)
+    }
+  }
+
   const linhaTabela = (t: TabelaFrete) => (
     <tr key={t.contrato_id}>
       <td className="num suave">{t.contrato_id}</td>
@@ -130,6 +165,13 @@ export default function AbaTransportadoras({ email }: { email: string }) {
             Baixar
           </button>
         )}{' '}
+        {t.storage_path && (
+          <>
+            <button className="btn" disabled={convertendo !== null} onClick={() => baixarVtex(t)} title="Converte esta tabela para o modelo de importação da VTEX (Excel 97-2003, pesos em gramas, faixas de 200 em 200 kg até 900 kg pelo excedente, taxas sobre a nota com NF de R$ 1.000)">
+              {convertendo === t.contrato_id ? 'Convertendo…' : 'Baixar VTEX'}
+            </button>{' '}
+          </>
+        )}
         <label className="btn" title="Guardar o .xlsx desta tabela no KiwiSystem">
           <input type="file" accept=".xlsx,.xls,.csv" hidden onChange={(e) => (enviar(t, e.target.files?.[0]), (e.target.value = ''))} />
           {enviando === t.contrato_id ? 'Enviando…' : t.storage_path ? 'Substituir' : 'Enviar arquivo'}
