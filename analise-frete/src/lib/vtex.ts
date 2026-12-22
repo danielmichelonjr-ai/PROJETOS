@@ -52,13 +52,14 @@ export interface ConversaoVtex {
  * Converte a tabela: frete total de cada faixa calculado no peso final dela, com a mesma conta do simulador (faixa ou
  * excedente, mínimo, ad valorem e taxas com nota fixa de R$ 1.000, e ICMS por dentro quando a tabela não traz o ICMS
  * incluso, com a alíquota da origem do método). PricePercent fica 0: as taxas sobre a nota já estão no valor.
+ * O prazo é o da tabela somado ao prazo adicional (manuseio) do método, da aba Prazos de Manuseio.
  */
-export function converterParaVtex(t: TabelaIntelipost, ufOrigem: string): ConversaoVtex {
+export function converterParaVtex(t: TabelaIntelipost, ufOrigem: string, diasManuseio = 0): ConversaoVtex {
   const faixas = faixasPesoVtex(t.pesos)
   const linhas: (string | number)[][] = []
   for (const l of t.linhas) {
     const icmsPct = aliquotaIcms(ufOrigem, l.uf)
-    const prazo = `${Math.max(0, Math.round(l.prazo))}.00:00:00`
+    const prazo = `${Math.max(0, Math.round(l.prazo + diasManuseio))}.00:00:00`
     let inicio = 0
     for (const kg of faixas) {
       const f = simularFrete(t, l.cepi, kg, NF_REFERENCIA_VTEX, icmsPct)
