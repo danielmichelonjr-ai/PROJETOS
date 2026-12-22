@@ -21,6 +21,9 @@ export const CABECALHO_VTEX = [
 export const PESO_MAXIMO_VTEX = 900
 export const PASSO_EXTRA_VTEX = 200
 
+/** Colunas G, H e L do modelo, formatadas com 6 casas decimais. */
+const COLUNAS_6_CASAS = [6, 7, 11]
+
 /** Limite de linhas de uma aba do Excel 97-2003 (65.536 menos o cabeçalho). */
 export const LINHAS_POR_ARQUIVO_XLS = 65535
 
@@ -74,6 +77,13 @@ export async function baixarXlsVtex(nomeBase: string, nomeAba: string, linhas: (
   for (let p = 0; p < partes; p++) {
     const trecho = linhas.slice(p * LINHAS_POR_ARQUIVO_XLS, (p + 1) * LINHAS_POR_ARQUIVO_XLS)
     const ws = XLSX.utils.aoa_to_sheet([CABECALHO_VTEX, ...trecho])
+    // Mesmas casas decimais do modelo da VTEX: PricePercent, PriceByExtraWeight e MinimumValueInsurance com 6 casas.
+    for (let r = 1; r <= trecho.length; r++) {
+      for (const c of COLUNAS_6_CASAS) {
+        const cel = ws[XLSX.utils.encode_cell({ r, c })]
+        if (cel) cel.z = '0.000000'
+      }
+    }
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, nomeAba.replace(/[\\/?*[\]:]/g, ' ').slice(0, 31) || 'Tabela')
     const buf = XLSX.write(wb, { bookType: 'biff8', type: 'array' })
