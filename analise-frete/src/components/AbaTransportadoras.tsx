@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import CoberturaTabelas from './CoberturaTabelas'
 import LeilaoFrete from './LeilaoFrete'
-import { baixarArquivoTabela, enviarArquivoTabela, linkArquivoTabela, listarTransportadoras } from '../lib/dados'
+import { baixarArquivoTabela, enviarArquivoTabela, linkArquivoTabela, listarPrazosManuseio, listarTransportadoras } from '../lib/dados'
 import { UF_FILIAL } from '../lib/leilao'
 import { lerArquivo } from '../lib/planilha'
 import { lerTabelaIntelipost, type TabelaIntelipost } from '../lib/tabelaIntelipost'
@@ -138,7 +138,9 @@ export default function AbaTransportadoras({ email }: { email: string }) {
       if (!lida) throw new Error(erro)
       const metodo = metodos.find((m) => m.metodo_id === t.metodo_id)
       const nome = (metodo?.metodo ?? t.arquivo.replace(/\.[^.]+$/, '')).trim()
-      const conv = converterParaVtex(lida, UF_FILIAL[filialDoMetodo(t.metodo_id)])
+      // Prazo da VTEX já com o manuseio: soma o prazo adicional do método (aba Prazos de Manuseio).
+      const manuseio = (await listarPrazosManuseio()).find((p) => p.metodo_id === t.metodo_id)?.prazo_atual ?? null
+      const conv = converterParaVtex(lida, UF_FILIAL[filialDoMetodo(t.metodo_id)], manuseio ?? 0)
       const partes = await baixarXlsVtex(`VTEX - ${nome} - ${t.contrato_id}`, nome.toUpperCase(), conv.linhas)
       setToast(
         `Tabela VTEX gerada: ${num(conv.faixasCep)} faixas de CEP × ${conv.faixasPeso.length} faixas de peso (até ${num(conv.faixasPeso[conv.faixasPeso.length - 1])} kg) = ${num(conv.linhas.length)} linhas${partes > 1 ? `, em ${partes} arquivos` : ''}.`,
