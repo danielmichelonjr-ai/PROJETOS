@@ -5,7 +5,7 @@ import { baixarArquivoTabela, enviarArquivoTabela, linkArquivoTabela, listarPraz
 import { UF_FILIAL } from '../lib/leilao'
 import { lerArquivo } from '../lib/planilha'
 import { lerTabelaIntelipost, type TabelaIntelipost } from '../lib/tabelaIntelipost'
-import { baixarBytes, converterParaVtex, gerarArquivoVtex, zipar } from '../lib/vtex'
+import { baixarBytes, converterParaVtex, gerarArquivoVtex, zipar, type AjusteVtex } from '../lib/vtex'
 import type { PrazoMetodo } from '../lib/prazosManuseio'
 import { dataHora, num } from '../lib/formato'
 import { FILIAIS, filialDoMetodo, logoMetodo, type Filial } from '../lib/prazosManuseio'
@@ -28,6 +28,9 @@ export default function AbaTransportadoras({ email }: { email: string }) {
   const [enviando, setEnviando] = useState<number | null>(null)
   const [convertendo, setConvertendo] = useState<number | null>(null)
   const [lote, setLote] = useState<{ feitas: number; total: number } | null>(null)
+  // Acréscimo no frete das tabelas VTEX: em % ou em R$ fixo, só um dos dois por vez. Fica guardado neste navegador.
+  const [acrescPct, setAcrescPct] = useState(() => localStorage.getItem('vtex_acrescimo_pct') ?? '')
+  const [acrescFixo, setAcrescFixo] = useState(() => localStorage.getItem('vtex_acrescimo_fixo') ?? '')
   const [toast, setToast] = useState('')
 
   useEffect(() => {
@@ -45,6 +48,19 @@ export default function AbaTransportadoras({ email }: { email: string }) {
     const t = setTimeout(() => setToast(''), /^Tabela VTEX/.test(toast) ? 12000 : 3500)
     return () => clearTimeout(t)
   }, [toast])
+
+  useEffect(() => {
+    localStorage.setItem('vtex_acrescimo_pct', acrescPct)
+    localStorage.setItem('vtex_acrescimo_fixo', acrescFixo)
+  }, [acrescPct, acrescFixo])
+
+  const lerValor = (v: string) => {
+    const x = parseFloat(v.replace(/\s|%|R\$/g, '').replace(',', '.'))
+    return Number.isFinite(x) ? x : 0
+  }
+  const ajusteVtex: AjusteVtex | null = lerValor(acrescPct) ? { tipo: 'pct', valor: lerValor(acrescPct) } : lerValor(acrescFixo) ? { tipo: 'fixo', valor: lerValor(acrescFixo) } : null
+  const textoAjuste = (a: AjusteVtex | null) =>
+    !a ? '' : a.tipo === 'pct' ? `+${a.valor.toLocaleString('pt-BR')}%` : `+R$ ${a.valor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
   const porMetodo = useMemo(() => agruparTabelas(tabelas), [tabelas])
   const vigentesDe = (id: number) => (porMetodo.get(id) ?? []).filter((t) => t.vigente)
@@ -142,8 +158,9 @@ export default function AbaTransportadoras({ email }: { email: string }) {
     const nome = (metodo?.metodo ?? t.arquivo.replace(/\.[^.]+$/, '')).trim()
     // Prazo da VTEX já com o manuseio: soma o prazo adicional do método (aba Prazos de Manuseio).
     const manuseio = prazos.find((p) => p.metodo_id === t.metodo_id)?.prazo_atual ?? null
-    const conv = converterParaVtex(lida, UF_FILIAL[filialDoMetodo(t.metodo_id)], manuseio ?? 0)
-    const arq = await gerarArquivoVtex(`VTEX - ${nome} - ${t.contrato_id}`, nome.toUpperCase(), conv.linhas)
+    const conv = converterParaVtex(lida, UF_FILIAL[filialDoMetodo(t.metodo_id)], manuseio ?? 0, ajusteVtex)
+    const sufixo = ajusteVtex ? ` (${textoAjuste(ajusteVtex)})` : ''
+    const arq = await gerarArquivoVtex(`VTEX - ${nome} - ${t.contrato_id}${sufixo}`, nome.toUpperCase(), conv.linhas)
     return { arq, conv, manuseio }
   }
 
@@ -154,7 +171,7 @@ export default function AbaTransportadoras({ email }: { email: string }) {
       const { arq, conv, manuseio } = await converterVtex(t, await listarPrazosManuseio())
       baixarBytes(arq.nome, arq.dados)
       setToast(
-        `Tabela VTEX gerada: ${num(conv.linhas.length)} linhas (${num(conv.linhasSemJuntar)} antes de juntar faixas repetidas), pesos até ${num(conv.faixasPeso[conv.faixasPeso.length - 1])} kg${arq.abas > 1 ? ` em ${arq.abas} abas` : ''}; arquivo de ${mb(arq.bytes)} MB${arq.zip ? ' compactado em .zip (a VTEX aceita .zip; acima de 10 MB em .xls ela recusa)' : ''}. ${manuseio === null ? 'Método sem manuseio cadastrado: prazo só da tabela.' : `Prazo da tabela + ${manuseio} dia(s) de manuseio.`}`,
+        `Tabela VTEX gerada${ajusteVtex ? ` com acréscimo de ${textoAjuste(ajusteVtex)}` : ''}: ${num(conv.linhas.length)} linhas (${num(conv.linhasSemJuntar)} antes de juntar faixas repetidas), pesos até ${num(conv.faixasPeso[conv.faixasPeso.length - 1])} kg${arq.abas > 1 ? ` em ${arq.abas} abas` : ''}; arquivo de ${mb(arq.bytes)} MB${arq.zip ? ' compactado em .zip (a VTEX aceita .zip; acima de 10 MB em .xls ela recusa)' : ''}. ${manuseio === null ? 'Método sem manuseio cadastrado: prazo só da tabela.' : `Prazo da tabela + ${manuseio} dia(s) de manuseio.`}`,
       )
     } catch (e) {
       setToast(`Não consegui converter: ${(e as Error).message}`)
@@ -189,9 +206,9 @@ export default function AbaTransportadoras({ email }: { email: string }) {
       }
       if (arquivos.length) {
         const hoje = new Date().toLocaleDateString('pt-BR').replace(/\//g, '-')
-        baixarBytes(`Tabelas VTEX ${hoje}.zip`, await zipar(arquivos))
+        baixarBytes(`Tabelas VTEX ${hoje}${ajusteVtex ? ` (${textoAjuste(ajusteVtex)})` : ''}.zip`, await zipar(arquivos))
       }
-      const partes = [`${num(arquivos.length)} tabela(s) convertida(s) para o modelo VTEX em um .zip.`]
+      const partes = [`${num(arquivos.length)} tabela(s) convertida(s) para o modelo VTEX em um .zip${ajusteVtex ? `, com acréscimo de ${textoAjuste(ajusteVtex)} no frete` : ', sem acréscimo no frete'}.`]
       const grandes = arquivos.filter((a) => a.nome.endsWith('.zip')).length
       if (grandes) partes.push(`${num(grandes)} delas passaram de 10 MB e estão como .zip dentro do arquivo (suba o .zip direto na VTEX).`)
       if (semManuseio.length) partes.push(`Sem prazo de manuseio cadastrado (prazo só da tabela): métodos ${semManuseio.join(', ')}.`)
@@ -240,23 +257,33 @@ export default function AbaTransportadoras({ email }: { email: string }) {
         em <b>Tabela de frete</b> para ver a tabela vigente e o arquivo guardado no KiwiSystem.
       </p>
 
-      <div className="linha" style={{ marginBottom: 14, alignItems: 'center' }}>
+      <div className="linha" style={{ marginBottom: 14, alignItems: 'flex-end' }}>
         <label className="btn primario" title="Selecione os .xlsx baixados em Intelipost > Transportadoras > Meus arquivos > Tabelas de frete">
           <input type="file" accept=".xlsx,.xls,.csv" multiple hidden onChange={(e) => (enviarVarias(e.target.files), (e.target.value = ''))} />
           Enviar várias tabelas
         </label>
+        <span style={{ flex: 1 }} />
+        <div className="campo" style={{ flex: '0 0 150px', minWidth: 0 }} title="Acréscimo em % sobre o frete de todas as faixas das tabelas VTEX. Use este OU o valor fixo.">
+          <label>Acréscimo VTEX (%)</label>
+          <input value={acrescPct} disabled={!!lerValor(acrescFixo)} placeholder={lerValor(acrescFixo) ? 'use só um' : 'ex.: 10'} onChange={(e) => setAcrescPct(e.target.value)} />
+        </div>
+        <div className="campo" style={{ flex: '0 0 150px', minWidth: 0 }} title="Acréscimo em R$ somado ao frete de todas as faixas das tabelas VTEX. Use este OU o percentual.">
+          <label>Acréscimo VTEX (R$)</label>
+          <input value={acrescFixo} disabled={!!lerValor(acrescPct)} placeholder={lerValor(acrescPct) ? 'use só um' : 'ex.: 5,00'} onChange={(e) => setAcrescFixo(e.target.value)} />
+        </div>
         <button
           className="btn"
           disabled={lote !== null || convertendo !== null}
           onClick={baixarTodasVtex}
           title="Converte para o modelo VTEX as tabelas vigentes dos métodos que estão na lista abaixo (segue os filtros) e baixa tudo num .zip"
         >
-          {lote ? `Convertendo ${lote.feitas} de ${lote.total}…` : 'Baixar todas no modelo VTEX'}
+          {lote ? `Convertendo ${lote.feitas} de ${lote.total}…` : `Baixar todas no modelo VTEX${ajusteVtex ? ` (${textoAjuste(ajusteVtex)})` : ''}`}
         </button>
-        <span className="suave">
-          Selecione de uma vez os arquivos baixados da Intelipost. Cada um vai para o método certo pelo ID do contrato no nome; os que não são vigentes ficam de fora.
-        </span>
       </div>
+      <p className="suave" style={{ marginTop: -6 }}>
+        Selecione de uma vez os arquivos baixados da Intelipost. Cada um vai para o método certo pelo ID do contrato no nome; os que não são vigentes ficam de fora. O
+        acréscimo VTEX (em % ou em R$, só um dos dois) vale para o "Baixar todas" e para o "Baixar VTEX" de cada tabela.
+      </p>
 
       <div className="kpis">
         <div className="kpi">
