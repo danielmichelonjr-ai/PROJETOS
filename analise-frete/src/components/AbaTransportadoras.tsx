@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import CoberturaTabelas from './CoberturaTabelas'
+import ConferenciaEloggia from './ConferenciaEloggia'
 import LeilaoFrete from './LeilaoFrete'
 import { baixarArquivoTabela, enviarArquivoTabela, linkArquivoTabela, listarPrazosManuseio, listarTransportadoras } from '../lib/dados'
 import { UF_FILIAL } from '../lib/leilao'
@@ -453,6 +454,7 @@ export default function AbaTransportadoras({ email }: { email: string }) {
       </div>
 
       {metodos.length > 0 && <CoberturaTabelas metodos={metodos} tabelas={tabelas} />}
+      {metodos.length > 0 && <ConferenciaEloggia metodos={metodos} tabelas={tabelas} />}
 
       {toast && <div className="toast">{toast}</div>}
     </>
