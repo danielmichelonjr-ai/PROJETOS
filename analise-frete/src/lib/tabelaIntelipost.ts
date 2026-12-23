@@ -21,6 +21,8 @@ export interface TabelaIntelipost {
   arquivo: string
   icmsIncluso: boolean | null
   cepOrigem: [number, number] | null
+  /** Fator de cubagem (kg/m³) do parâmetro CUBAGEM; 0 ou null quando a tabela não cobra peso cubado. */
+  cubagem: number | null
   pesos: number[]
   linhas: LinhaTabela[]
   ufs: string[]
@@ -91,6 +93,7 @@ export function lerTabelaIntelipost(linhas: Celula[][], arquivo: string): Tabela
     return undefined
   }
   const icms = norm(param(/ICMS/))
+  const cub = n(param(/CUBAGEM/))
   const oi = n(param(/CEP ORIGEM INICIAL/))
   const of = n(param(/CEP ORIGEM FINAL/))
 
@@ -131,6 +134,7 @@ export function lerTabelaIntelipost(linhas: Celula[][], arquivo: string): Tabela
     nome,
     arquivo,
     icmsIncluso: icms === 'S' ? true : icms === 'N' ? false : null,
+    cubagem: Number.isFinite(cub) ? cub : null,
     cepOrigem: oi >= 0 && of >= oi ? [oi, of] : null,
     pesos: colsPeso.map(([, p]) => p),
     linhas: out,
