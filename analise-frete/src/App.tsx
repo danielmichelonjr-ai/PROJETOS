@@ -9,8 +9,9 @@ import { aoMudarSessao, definirSenha, modoDemo, sair, usuarioAtual, type Usuario
 
 // Carregada só quando aberta: traz o d3 (gráficos), que pesa no primeiro acesso.
 const AbaCotacao = lazy(() => import('./components/AbaCotacao'))
+const AbaAuditoria = lazy(() => import('./components/AbaAuditoria'))
 
-type Aba = 'competitividade' | 'importacao' | 'jadlog' | 'cotacao' | 'prazos' | 'transportadoras'
+type Aba = 'competitividade' | 'importacao' | 'jadlog' | 'cotacao' | 'prazos' | 'transportadoras' | 'auditoria'
 
 const MENU: { id: Aba; rotulo: string }[] = [
   { id: 'competitividade', rotulo: 'Competitividade de frete' },
@@ -19,6 +20,7 @@ const MENU: { id: Aba; rotulo: string }[] = [
   { id: 'cotacao', rotulo: 'Cotação x Faturamento' },
   { id: 'prazos', rotulo: 'Prazos de Manuseio' },
   { id: 'transportadoras', rotulo: 'Transportadoras' },
+  { id: 'auditoria', rotulo: 'Auditoria de Frete' },
 ]
 
 export default function App() {
@@ -81,6 +83,11 @@ export default function App() {
           {aba === 'cotacao' && (
             <Suspense fallback={<p className="suave">Carregando…</p>}>
               <AbaCotacao email={usuario.email} />
+            </Suspense>
+          )}
+          {aba === 'auditoria' && (
+            <Suspense fallback={<p className="suave">Carregando…</p>}>
+              <AbaAuditoria />
             </Suspense>
           )}
         </main>
