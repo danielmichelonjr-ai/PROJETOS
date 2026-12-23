@@ -42,6 +42,17 @@ export const NF_REFERENCIA_VTEX = 1000
 const r2 = (x: number) => Math.round(x * 100) / 100
 const cep8 = (c: number) => String(c).padStart(8, '0')
 
+/** Acréscimo no frete de todas as faixas: em % ou em R$ fixo (só um dos dois de cada vez). */
+export interface AjusteVtex {
+  tipo: 'pct' | 'fixo'
+  valor: number
+}
+
+export function aplicarAjuste(total: number, ajuste: AjusteVtex | null): number {
+  if (!ajuste || !ajuste.valor) return r2(total)
+  return r2(ajuste.tipo === 'pct' ? total * (1 + ajuste.valor / 100) : total + ajuste.valor)
+}
+
 export type LinhaVtex = (string | number | null)[]
 
 export interface ConversaoVtex {
@@ -56,12 +67,13 @@ export interface ConversaoVtex {
  * Converte a tabela: frete total de cada faixa calculado no peso final dela, com a mesma conta do simulador (faixa ou
  * excedente, mínimo, ad valorem e taxas com nota fixa de R$ 1.000, e ICMS por dentro quando a tabela não traz o ICMS
  * incluso, com a alíquota da origem do método). PricePercent fica 0: as taxas sobre a nota já estão no valor.
+ * `ajuste` soma um acréscimo em % ou em R$ fixo ao frete de cada faixa.
  * O prazo é o da tabela somado ao prazo adicional (manuseio) do método, da aba Prazos de Manuseio.
  *
  * Para caber no limite de 10 MB da importação da VTEX, junta sem perder informação: faixas de peso seguidas com o mesmo
  * preço viram uma só, e faixas de CEP seguidas (sem buraco entre elas) com o mesmo prazo e os mesmos preços viram uma só.
  */
-export function converterParaVtex(t: TabelaIntelipost, ufOrigem: string, diasManuseio = 0): ConversaoVtex {
+export function converterParaVtex(t: TabelaIntelipost, ufOrigem: string, diasManuseio = 0, ajuste: AjusteVtex | null = null): ConversaoVtex {
   const faixas = faixasPesoVtex(t.pesos)
   // Cada faixa de CEP vira uma lista de [peso inicial, peso final, preço] já com pesos iguais juntados.
   const grupos: { cepi: number; cepf: number; prazo: string; pesos: [number, number, number][]; chave: string }[] = []
@@ -76,7 +88,7 @@ export function converterParaVtex(t: TabelaIntelipost, ufOrigem: string, diasMan
       const fim = Math.round(kg * 1000)
       if (f) {
         linhasSemJuntar++
-        const preco = r2(f.total)
+        const preco = aplicarAjuste(f.total, ajuste)
         const ult = pesos[pesos.length - 1]
         if (ult && ult[2] === preco && ult[1] + 1 === inicio) ult[1] = fim
         else pesos.push([inicio, fim, preco])
