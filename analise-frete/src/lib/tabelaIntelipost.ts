@@ -187,6 +187,9 @@ const TAXAS: { nome: string; pct?: string; base?: 'nf' | 'frete'; fixo?: string;
   { nome: 'Outra taxa', pct: 'OUTRA TAXA (%) - SOBRE A NF', base: 'nf', fixo: 'OUTRA TAXA FIXO', faixa: 'FAIXA DE PESO (KG) DA OUTRA TAXA FIXO', min: 'OUTRA TAXA MÍNIMO', max: 'OUTRA TAXA MÁXIMO' },
 ]
 
+/** Nomes das taxas do modelo Intelipost, na ordem do cálculo. */
+export const NOMES_TAXAS = TAXAS.map((t) => t.nome)
+
 for (const t of TAXAS) for (const k of [t.pct, t.fixo, t.faixa, t.min, t.max]) if (k) CONHECIDAS.add(k)
 
 /** Uma parcela do cálculo, para conferência: o que é, como foi calculada e quanto deu. */
@@ -225,7 +228,15 @@ const r2 = (x: number) => Math.round(x * 100) / 100
  * Frete do pedido pela tabela, ou null se o CEP não é atendido.
  * `icmsPct` só é somado quando a tabela diz que o ICMS não está incluso (por dentro: total / (1 − alíquota)).
  */
-export function simularFrete(t: TabelaIntelipost, cep: number, peso: number, valorNf: number, icmsPct: number, detalhar = false): FreteSimulado | null {
+/** Ajustes de uma conta específica (ex.: auditoria de fatura): tirar a gordura do frete peso e deixar taxas de fora. */
+export interface AjusteSimulacao {
+  /** R$ a tirar do frete peso (gordura que a Multimóveis pôs na tabela e a transportadora não cobra). */
+  descontoFretePeso?: number
+  /** Taxas da tabela a ignorar, pelo nome (ex.: 'Entrega'). */
+  semTaxas?: string[]
+}
+
+export function simularFrete(t: TabelaIntelipost, cep: number, peso: number, valorNf: number, icmsPct: number, detalhar = false, ajuste: AjusteSimulacao = {}): FreteSimulado | null {
   const l = linhaDoCep(t, cep)
   if (!l) return null
   const v = l.v
@@ -261,6 +272,10 @@ export function simularFrete(t: TabelaIntelipost, cep: number, peso: number, val
     contaFrete += ` = ${moeda(frete)}, abaixo do frete mínimo; vale o mínimo ${moeda(l.minimo)}`
     frete = l.minimo
   }
+  if (ajuste.descontoFretePeso) {
+    contaFrete += ` = ${moeda(frete)} − ${moeda(ajuste.descontoFretePeso)} de gordura da tabela`
+    frete = Math.max(0, frete - ajuste.descontoFretePeso)
+  }
   d?.push({ item: 'Frete peso', conta: contaFrete, valor: r2(frete) })
   const adValorem = ((v['FRETE VALOR (%)'] ?? 0) * valorNf) / 100
   if (v['FRETE VALOR (%)']) d?.push({ item: 'Ad valorem (frete valor)', conta: `${pc(v['FRETE VALOR (%)'])} × NF ${moeda(valorNf)}`, valor: r2(adValorem) })
@@ -291,6 +306,7 @@ export function simularFrete(t: TabelaIntelipost, cep: number, peso: number, val
       posTrt = d ? d.length : 0
       continue
     }
+    if (ajuste.semTaxas?.includes(tx.nome)) continue
     const r = calcTaxa(tx, frete, 'frete peso')
     if (!r) continue
     taxas += r.x

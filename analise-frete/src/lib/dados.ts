@@ -477,6 +477,32 @@ export async function baixarArquivoTabela(caminho: string): Promise<File> {
 
 // ---------- Armazenamento local (modo demonstração) ----------
 
+/** Ajuste da tabela Intelipost na auditoria de uma transportadora (tabela auditoria_regras, fora do repositório). */
+export interface RegraAuditoria {
+  transportadora: string
+  desconto_frete_peso: number
+  sem_taxas: string[]
+  updated_at?: string
+  updated_by?: string | null
+}
+
+export async function listarRegrasAuditoria(): Promise<RegraAuditoria[]> {
+  if (!supabase) return lerLocal<RegraAuditoria[]>('demo_auditoria_regras', [])
+  const { data, error } = await supabase.from('auditoria_regras').select('transportadora, desconto_frete_peso, sem_taxas, updated_at, updated_by')
+  if (error) throw new Error(error.message)
+  return (data ?? []).map((r) => ({ ...r, desconto_frete_peso: Number(r.desconto_frete_peso) || 0, sem_taxas: r.sem_taxas ?? [] })) as RegraAuditoria[]
+}
+
+export async function salvarRegraAuditoria(regra: RegraAuditoria, email: string): Promise<void> {
+  const linha = { transportadora: regra.transportadora, desconto_frete_peso: regra.desconto_frete_peso, sem_taxas: regra.sem_taxas, updated_at: new Date().toISOString(), updated_by: email || null }
+  if (!supabase) {
+    const lista = lerLocal<RegraAuditoria[]>('demo_auditoria_regras', []).filter((r) => r.transportadora !== regra.transportadora)
+    return gravarLocal('demo_auditoria_regras', [...lista, linha])
+  }
+  const { error } = await supabase.from('auditoria_regras').upsert(linha, { onConflict: 'transportadora' })
+  if (error) throw new Error(error.message)
+}
+
 function lerLocal<T>(chave: string, padrao: T): T {
   try {
     const v = localStorage.getItem(chave)

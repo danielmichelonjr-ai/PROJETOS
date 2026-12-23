@@ -4,7 +4,7 @@ import { origemDaNota } from './cotacao'
 import type { TabelaLida } from './leilao'
 import { UF_FILIAL } from './leilao'
 import { filialDoMetodo, type Filial } from './prazosManuseio'
-import { aliquotaIcms, linhaDoCep, simularFrete, type ItemCalculo } from './tabelaIntelipost'
+import { aliquotaIcms, linhaDoCep, simularFrete, type AjusteSimulacao, type ItemCalculo } from './tabelaIntelipost'
 
 /** Uma linha (CT-e) da fatura. Os valores da composição vêm pelo nome da coluna do SSW. */
 export interface CteFatura {
@@ -154,14 +154,25 @@ interface TaxaExtra {
 
 const sem = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim()
 
+/** Chave da transportadora nas regras (sem acento, maiúsculas). */
+export const chaveTransportadora = sem
+
 /** Regras por transportadora (nome em Minhas Transportadoras, sem acento). */
 const TAXAS_EXTRAS: Record<string, TaxaExtra[]> = {
   // Daniel, 23/12/2026: Dominalog cobra R$ 10,00 por CT-e de entrega (tipo NORMAL) de 23/11 a 31/12/2026.
   DOMINALOG: [{ nome: 'Taxa Dominalog (23/11 a 31/12)', valor: 10, tipos: /^NORMAL/, de: '2026-11-23', ate: '2026-12-31' }],
 }
 
-export function regrasDaTransportadora(transportadora: string): string[] {
-  return (TAXAS_EXTRAS[sem(transportadora)] ?? []).map((t) => `${t.nome}: R$ ${t.valor.toFixed(2).replace('.', ',')} por CT-e (${t.tipos.source.replace(/[\^$]/g, '')})`)
+/** Texto dos ajustes da tabela guardados para a transportadora (aba Auditoria > Regras). */
+export function descreverAjuste(ajuste: AjusteSimulacao | null | undefined): string[] {
+  const r: string[] = []
+  if (ajuste?.descontoFretePeso) r.push(`Frete peso da tabela − ${moeda(ajuste.descontoFretePeso)} em todas as faixas`)
+  if (ajuste?.semTaxas?.length) r.push(`Taxas da tabela que ficam de fora: ${ajuste.semTaxas.join(', ')}`)
+  return r
+}
+
+export function regrasDaTransportadora(transportadora: string, ajuste?: AjusteSimulacao | null): string[] {
+  return [...(TAXAS_EXTRAS[sem(transportadora)] ?? []).map((t) => `${t.nome}: R$ ${t.valor.toFixed(2).replace('.', ',')} por CT-e (${t.tipos.source.replace(/[\^$]/g, '')})`), ...descreverAjuste(ajuste)]
 }
 
 export type ResultadoCte = 'ok' | 'a_mais' | 'a_menos' | 'nao_auditado'
@@ -190,7 +201,7 @@ const moeda = (x: number) => `R$ ${x.toLocaleString('pt-BR', { minimumFractionDi
  * um método (ex.: Matriz com Express e Sul), usa os que atendem o CEP e fica com o valor mais próximo do cobrado.
  * Peso = maior entre o real e o cubado (m³ × cubagem da tabela). Taxas extras da transportadora entram antes do ICMS.
  */
-export function auditarFatura(ctes: CteFatura[], transportadora: string, lidas: TabelaLida[]): CteAuditado[] {
+export function auditarFatura(ctes: CteFatura[], transportadora: string, lidas: TabelaLida[], ajuste: AjusteSimulacao = {}): CteAuditado[] {
   const prov = sem(transportadora)
   const daTransp = lidas.filter((l) => l.lida && sem(l.metodo.transportadora ?? '') === prov)
   const extras = TAXAS_EXTRAS[prov] ?? []
@@ -213,7 +224,7 @@ export function auditarFatura(ctes: CteFatura[], transportadora: string, lidas: 
       const t = l.lida!
       const cubado = t.cubagem && c.m3 ? c.m3 * t.cubagem : 0
       const peso = Math.max(c.pesoReal, cubado)
-      const f = simularFrete(t, cep, peso, c.valorNf, icmsPct, true)!
+      const f = simularFrete(t, cep, peso, c.valorNf, icmsPct, true, ajuste)!
       // A taxa interna de transferência da Filial SP é custo nosso: a transportadora não cobra (Daniel, 23/12/2026).
       const semIcms = f.frete + f.adValorem + f.taxas - f.taxaInterna + extra
       const comIcms = t.icmsIncluso === false && icmsPct > 0 ? semIcms / (1 - icmsPct / 100) : semIcms
