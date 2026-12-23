@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import {
   auditarFatura,
+  chaveTransportadora,
   cnpjEmitente,
   lembrarCnpj,
   lerFaturaSsw,
@@ -12,7 +13,8 @@ import {
   type CteFatura,
   type ResultadoCte,
 } from '../lib/auditoria'
-import { listarTransportadoras } from '../lib/dados'
+import { listarRegrasAuditoria, listarTransportadoras, salvarRegraAuditoria, type RegraAuditoria } from '../lib/dados'
+import { NOMES_TAXAS, type AjusteSimulacao } from '../lib/tabelaIntelipost'
 import { num } from '../lib/formato'
 import { lerTabelasVigentes } from '../lib/leilao'
 import { baixarXlsx } from '../lib/planilha'
@@ -25,7 +27,7 @@ const COR: Partial<Record<ResultadoCte, string>> = { a_mais: '#ff6b6b', a_menos:
 const moeda = (x: number | null) => (x === null ? '—' : x.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }))
 const dataBr = (s: string) => (s ? s.split('-').reverse().join('/') : '—')
 
-export default function AbaAuditoria() {
+export default function AbaAuditoria({ email = '' }: { email?: string }) {
   const [metodos, setMetodos] = useState<MetodoTransportadora[]>([])
   const [tabelas, setTabelas] = useState<TabelaFrete[]>([])
   const [transp, setTransp] = useState('')
@@ -35,12 +37,36 @@ export default function AbaAuditoria() {
   const [erro, setErro] = useState('')
   const [ver, setVer] = useState<ResultadoCte | 'todos'>('todos')
   const [aberto, setAberto] = useState<string | null>(null)
+  const [regrasDb, setRegrasDb] = useState<Map<string, RegraAuditoria>>(new Map())
+  const [regrasErro, setRegrasErro] = useState('')
+  const [editando, setEditando] = useState<{ desconto: string; sem: string[] } | null>(null)
 
   useEffect(() => {
     listarTransportadoras()
       .then(({ metodos, tabelas }) => (setMetodos(metodos), setTabelas(tabelas)))
       .catch((e) => setErro(e.message))
+    listarRegrasAuditoria()
+      .then((l) => setRegrasDb(new Map(l.map((r) => [r.transportadora, r]))))
+      .catch((e) => setRegrasErro(`Regras da auditoria indisponíveis (${e.message}). Rode o SQL auditoria_regras.sql no Supabase.`))
   }, [])
+
+  const ajusteDe = (t: string): AjusteSimulacao => {
+    const r = regrasDb.get(chaveTransportadora(t))
+    return r ? { descontoFretePeso: r.desconto_frete_peso || 0, semTaxas: r.sem_taxas ?? [] } : {}
+  }
+
+  async function salvarAjuste() {
+    if (!transp || !editando) return
+    const regra: RegraAuditoria = { transportadora: chaveTransportadora(transp), desconto_frete_peso: Number(editando.desconto.replace(',', '.')) || 0, sem_taxas: editando.sem }
+    try {
+      await salvarRegraAuditoria(regra, email)
+      setRegrasDb((m) => new Map(m).set(regra.transportadora, regra))
+      setEditando(null)
+      if (arquivo) await auditar(arquivo.ctes, transp, arquivo.cnpj, { descontoFretePeso: regra.desconto_frete_peso, semTaxas: regra.sem_taxas })
+    } catch (e) {
+      setErro((e as Error).message)
+    }
+  }
 
   const transportadoras = useMemo(() => [...new Set(metodos.map((m) => m.transportadora).filter((t): t is string => !!t))].sort((a, b) => a.localeCompare(b)), [metodos])
 
@@ -61,13 +87,13 @@ export default function AbaAuditoria() {
     }
   }
 
-  async function auditar(ctes = arquivo?.ctes, t = transp, cnpj = arquivo?.cnpj ?? '') {
+  async function auditar(ctes = arquivo?.ctes, t = transp, cnpj = arquivo?.cnpj ?? '', ajuste?: AjusteSimulacao) {
     if (!ctes || !t) return
     setErro('')
     try {
       lembrarCnpj(cnpj, t)
       const lidas = await lerTabelasVigentes(metodos, tabelas, (f, n) => setLendo(`Lendo as tabelas de frete: ${f} de ${n}…`))
-      setRes(auditarFatura(ctes, t, lidas))
+      setRes(auditarFatura(ctes, t, lidas, ajuste ?? ajusteDe(t)))
       setVer('todos')
     } catch (e) {
       setErro((e as Error).message)
@@ -114,7 +140,7 @@ export default function AbaAuditoria() {
     ])
   }
 
-  const regras = transp ? regrasDaTransportadora(transp) : []
+  const regras = transp ? regrasDaTransportadora(transp, ajusteDe(transp)) : []
 
   return (
     <>
@@ -157,7 +183,43 @@ export default function AbaAuditoria() {
             {!transp && ' · escolha a transportadora; da próxima vez ela é reconhecida pelo CNPJ.'}
           </p>
         )}
-        {regras.length > 0 && <p className="suave" style={{ marginBottom: 0 }}>Regras de {transp}: {regras.join(' · ')}</p>}
+        {transp && (
+          <p className="suave" style={{ marginBottom: 0 }}>
+            Regras de {transp}: {regras.length ? regras.join(' · ') : 'nenhuma'}{' '}
+            {!editando && !regrasErro && (
+              <button className="btn" style={{ marginLeft: 8, padding: '2px 10px' }} onClick={() => { const a = ajusteDe(transp); setEditando({ desconto: a.descontoFretePeso ? String(a.descontoFretePeso).replace('.', ',') : '', sem: a.semTaxas ?? [] }) }}>
+                Ajustes da tabela
+              </button>
+            )}
+          </p>
+        )}
+        {editando && transp && (
+          <div className="card" style={{ marginTop: 10, background: 'rgba(255,255,255,0.03)' }}>
+            <p style={{ marginTop: 0 }}>
+              <b>Ajustes da tabela Intelipost para {transp}</b> <span className="suave">(guardados no Supabase, valem para toda a equipe)</span>
+            </p>
+            <div className="linha" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}>
+              <div className="campo" style={{ flex: '0 0 230px' }}>
+                <label>Desconto em todas as faixas de frete peso (R$)</label>
+                <input value={editando.desconto} placeholder="0,00" onChange={(e) => setEditando({ ...editando, desconto: e.target.value })} />
+              </div>
+            </div>
+            <p className="suave" style={{ marginBottom: 4 }}>Taxas da tabela que a transportadora não cobra:</p>
+            <div className="linha" style={{ flexWrap: 'wrap', gap: 12 }}>
+              {NOMES_TAXAS.map((n) => (
+                <label key={n} style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                  <input type="checkbox" checked={editando.sem.includes(n)} onChange={(e) => setEditando({ ...editando, sem: e.target.checked ? [...editando.sem, n] : editando.sem.filter((x) => x !== n) })} />
+                  {n}
+                </label>
+              ))}
+            </div>
+            <div className="linha" style={{ marginTop: 10 }}>
+              <button className="btn primario" onClick={salvarAjuste}>Salvar e auditar de novo</button>
+              <button className="btn" onClick={() => setEditando(null)}>Cancelar</button>
+            </div>
+          </div>
+        )}
+        {regrasErro && <p className="suave">{regrasErro}</p>}
         {lendo && <p className="suave">{lendo}</p>}
         {erro && <p className="erro">{erro}</p>}
       </div>

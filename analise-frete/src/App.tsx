@@ -87,7 +87,7 @@ export default function App() {
           )}
           {aba === 'auditoria' && (
             <Suspense fallback={<p className="suave">Carregando…</p>}>
-              <AbaAuditoria />
+              <AbaAuditoria email={usuario.email} />
             </Suspense>
           )}
         </main>
