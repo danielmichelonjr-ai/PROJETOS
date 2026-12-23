@@ -2,6 +2,7 @@ import { baseCidades, corretorCidades, type CorretorCidade } from './cidades'
 import { faixasCepDaUf } from './cep'
 import type { Celula } from './planilha'
 import type { Faixa, Proposta } from './types'
+import { TAXA_TRANSFERENCIA_SP } from './tabelaIntelipost'
 import {
   COLUNAS_FIM,
   COLUNAS_INICIO,
@@ -41,8 +42,7 @@ export const CEP_ORIGEM_INICIAL = '01000000'
 export const CEP_ORIGEM_FINAL = '99999999'
 
 export type OrigemColeta = 'MATRIZ' | 'FILIAL SP'
-/** Taxa interna de transferência (R$ por kg) das coletas na Filial SP: vai em OUTRA TAXA FIXO, a cada 1 kg. */
-export const TAXA_TRANSFERENCIA_SP = 0.45
+export { TAXA_TRANSFERENCIA_SP }
 
 /** Valores aplicados a todas as linhas da tabela, vindos dos parâmetros. */
 export interface ExtrasIntelipost {
