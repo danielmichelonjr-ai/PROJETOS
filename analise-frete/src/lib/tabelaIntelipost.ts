@@ -159,6 +159,14 @@ export function linhaDoCep(t: TabelaIntelipost, cep: number): LinhaTabela | null
   return null
 }
 
+/** Taxa interna de transferência (R$ por kg) das coletas na Filial SP: vai em OUTRA TAXA FIXO, a cada 1 kg. A transportadora não cobra. */
+export const TAXA_TRANSFERENCIA_SP = 0.45
+
+/** A "Outra taxa" da linha é a taxa interna de transferência da Filial SP? */
+export function ehTaxaTransferencia(v: Record<string, number>): boolean {
+  return Math.abs((v['OUTRA TAXA FIXO'] ?? 0) - TAXA_TRANSFERENCIA_SP) < 1e-9 && (v['FAIXA DE PESO (KG) DA OUTRA TAXA FIXO'] ?? 0) === 1 && !v['OUTRA TAXA (%) - SOBRE A NF']
+}
+
 // Taxas do modelo: percentual (sobre a NF ou sobre o frete), valor fixo (por CT-e ou por faixa de peso), mínimo e máximo.
 const TAXAS: { nome: string; pct?: string; base?: 'nf' | 'frete'; fixo?: string; faixa?: string; min?: string; max?: string }[] = [
   { nome: 'GRIS', pct: 'GRIS (%)', base: 'nf', fixo: 'GRIS FIXO', min: 'GRIS MÍNIMO', max: 'GRIS MÁXIMO' },
@@ -198,6 +206,8 @@ export interface FreteSimulado {
   icms: number
   prazo: number
   linha: LinhaTabela
+  /** Parte de `taxas` que é a taxa interna de transferência da Filial SP (custo nosso, a transportadora não cobra). */
+  taxaInterna: number
   /** Só com `detalhar`: cada parcela do cálculo. */
   detalhe?: ItemCalculo[]
 }
@@ -255,28 +265,49 @@ export function simularFrete(t: TabelaIntelipost, cep: number, peso: number, val
   const adValorem = ((v['FRETE VALOR (%)'] ?? 0) * valorNf) / 100
   if (v['FRETE VALOR (%)']) d?.push({ item: 'Ad valorem (frete valor)', conta: `${pc(v['FRETE VALOR (%)'])} × NF ${moeda(valorNf)}`, valor: r2(adValorem) })
   let taxas = 0
-  for (const tx of TAXAS) {
+  let taxaInterna = 0
+  const interna = ehTaxaTransferencia(v)
+  let posTrt = -1
+  const calcTaxa = (tx: (typeof TAXAS)[number], baseFrete: number, rotuloFrete: string): { x: number; conta: string } | null => {
     const pct = tx.pct ? v[tx.pct] ?? 0 : 0
     const fixo = tx.fixo ? v[tx.fixo] ?? 0 : 0
     const min = tx.min ? v[tx.min] ?? 0 : 0
-    if (!pct && !fixo && !min) continue
+    if (!pct && !fixo && !min) return null
     const faixa = tx.faixa ? v[tx.faixa] ?? 0 : 0
     const vezes = faixa > 0 ? Math.ceil(peso / faixa) : 1
-    const baseX = tx.base === 'frete' ? frete : valorNf
+    const baseX = tx.base === 'frete' ? baseFrete : valorNf
     let x = (pct * baseX) / 100 + fixo * vezes
     const partes: string[] = []
-    if (pct) partes.push(`${pc(pct)} × ${tx.base === 'frete' ? 'frete peso' : 'NF'} ${moeda(baseX)}`)
+    if (pct) partes.push(`${pc(pct)} × ${tx.base === 'frete' ? rotuloFrete : 'NF'} ${moeda(baseX)}`)
     if (fixo) partes.push(faixa > 0 ? `${moeda(fixo)} a cada ${kg(faixa)} × ${vezes}` : `${moeda(fixo)} fixo`)
     if (tx.min && v[tx.min] && v[tx.min] > x) (x = v[tx.min]), partes.push(`ficou abaixo do mínimo; vale ${moeda(v[tx.min])}`)
     if (tx.max && v[tx.max] && v[tx.max] < x) (x = v[tx.max]), partes.push(`passou do máximo; vale ${moeda(v[tx.max])}`)
-    taxas += x
     if (!pct && !fixo) partes.splice(0, partes.length, `valor mínimo ${moeda(min)}`)
-    d?.push({ item: tx.nome, conta: partes.join(' + ').replace(/ \+ (ficou|passou)/, '; $1') || `mínimo ${moeda(min)}`, valor: r2(x) })
+    return { x, conta: partes.join(' + ').replace(/ \+ (ficou|passou)/, '; $1') || `mínimo ${moeda(min)}` }
+  }
+  for (const tx of TAXAS) {
+    // TRT (Daniel, 23/12/2026): calculado por último, sobre frete peso + ad valorem + todas as outras taxas.
+    if (tx.nome === 'TRT') {
+      posTrt = d ? d.length : 0
+      continue
+    }
+    const r = calcTaxa(tx, frete, 'frete peso')
+    if (!r) continue
+    taxas += r.x
+    if (interna && tx.nome === 'Outra taxa') taxaInterna = r.x
+    d?.push({ item: interna && tx.nome === 'Outra taxa' ? 'Outra taxa (transferência interna Filial SP)' : tx.nome, conta: r.conta, valor: r2(r.x) })
   }
   // Taxa cobrada só em pedidos acima de 200 kg (modelo antigo: "OUTRA TAXA VALOR FIXO – acima de 200kg").
   if (peso > 200 && v['OUTRA TAXA FIXO ACIMA DE 200 KG']) {
     taxas += v['OUTRA TAXA FIXO ACIMA DE 200 KG']
     d?.push({ item: 'Outra taxa acima de 200 kg', conta: `${moeda(v['OUTRA TAXA FIXO ACIMA DE 200 KG'])} fixo (pedido com ${kg(peso)})`, valor: r2(v['OUTRA TAXA FIXO ACIMA DE 200 KG']) })
+  }
+  const trtTx = TAXAS.find((tx) => tx.nome === 'TRT')!
+  const baseTrt = frete + adValorem + taxas - taxaInterna
+  const trt = calcTaxa(trtTx, baseTrt, 'frete peso + ad valorem + taxas')
+  if (trt) {
+    taxas += trt.x
+    d?.splice(posTrt, 0, { item: 'TRT', conta: trt.conta, valor: r2(trt.x) })
   }
   const semIcms = frete + adValorem + taxas
   const total = t.icmsIncluso === false && icmsPct > 0 ? semIcms / (1 - icmsPct / 100) : semIcms
@@ -285,7 +316,7 @@ export function simularFrete(t: TabelaIntelipost, cep: number, peso: number, val
     if (t.icmsIncluso === false && icmsPct > 0) d.push({ item: `ICMS ${pc(icmsPct)} (por dentro)`, conta: `${moeda(semIcms)} ÷ (1 − ${pc(icmsPct)}) − ${moeda(semIcms)}`, valor: r2(total - semIcms) })
     else d.push({ item: 'ICMS', conta: t.icmsIncluso === false ? 'alíquota zero' : t.icmsIncluso ? 'já incluso nos preços da tabela' : 'tabela não informa; preços usados como estão', valor: 0, info: true })
   }
-  return { total: r2(total), frete: r2(frete), adValorem: r2(adValorem), taxas: r2(taxas), icms: r2(total - semIcms), prazo: l.prazo, linha: l, detalhe: d }
+  return { total: r2(total), frete: r2(frete), adValorem: r2(adValorem), taxas: r2(taxas), icms: r2(total - semIcms), prazo: l.prazo, linha: l, taxaInterna: r2(taxaInterna), detalhe: d }
 }
 
 const moeda = (x: number) => `R$ ${x.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`

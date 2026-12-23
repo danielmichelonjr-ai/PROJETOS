@@ -214,9 +214,10 @@ export function auditarFatura(ctes: CteFatura[], transportadora: string, lidas: 
       const cubado = t.cubagem && c.m3 ? c.m3 * t.cubagem : 0
       const peso = Math.max(c.pesoReal, cubado)
       const f = simularFrete(t, cep, peso, c.valorNf, icmsPct, true)!
-      const semIcms = f.frete + f.adValorem + f.taxas + extra
+      // A taxa interna de transferência da Filial SP é custo nosso: a transportadora não cobra (Daniel, 23/12/2026).
+      const semIcms = f.frete + f.adValorem + f.taxas - f.taxaInterna + extra
       const comIcms = t.icmsIncluso === false && icmsPct > 0 ? semIcms / (1 - icmsPct / 100) : semIcms
-      const detalhe = (f.detalhe ?? []).filter((d) => !/^ICMS|^Subtotal/.test(d.item))
+      const detalhe = (f.detalhe ?? []).filter((d) => !/^ICMS|^Subtotal|transferência interna/.test(d.item))
       if (cubado > c.pesoReal) detalhe.splice(1, 0, { item: 'Peso usado', conta: `cubado ${c.m3} m³ × ${t.cubagem} kg/m³ = ${r2(cubado)} kg (real ${c.pesoReal} kg)`, valor: 0, info: true })
       for (const tx of taxas) detalhe.push({ item: tx.nome, conta: `regra da transportadora, CT-e ${c.tipo} emitido em ${c.emissao.split('-').reverse().join('/')}`, valor: tx.valor })
       detalhe.push({ item: 'Subtotal sem ICMS', conta: 'frete peso + ad valorem + taxas', valor: r2(semIcms), info: true })
