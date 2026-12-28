@@ -26,21 +26,60 @@ const ROTULO: Record<ResultadoCte, string> = { a_mais: 'Cobrado a mais', a_menos
 const CURTO: Record<ResultadoCte, string> = { a_mais: 'A mais', a_menos: 'A menos', ok: 'OK', nao_auditado: 'Não auditado' }
 const COR: Partial<Record<ResultadoCte, string>> = { a_mais: '#ff6b6b', a_menos: '#EBC743', ok: '#4caf50' }
 const moeda = (x: number | null) => (x === null ? '—' : x.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }))
+const r2 = (x: number) => Math.round(x * 100) / 100
 const dataBr = (s: string) => (s ? s.split('-').reverse().join('/') : '—')
+
+interface Fatura {
+  id: string
+  nome: string
+  ctes: CteFatura[]
+  cnpj: string
+  transp: string
+}
+
+type CteDaFatura = CteAuditado & { fatura: string; transportadora: string }
+
+interface Resumo {
+  qtd: Record<ResultadoCte, number>
+  ctes: number
+  faturas: Set<string>
+  cobrado: number
+  esperado: number
+  cobradoAuditado: number
+  aMais: number
+  aMenos: number
+}
+
+const novoResumo = (): Resumo => ({ qtd: { ok: 0, a_mais: 0, a_menos: 0, nao_auditado: 0 }, ctes: 0, faturas: new Set(), cobrado: 0, esperado: 0, cobradoAuditado: 0, aMais: 0, aMenos: 0 })
+
+function somar(r: Resumo, c: CteDaFatura) {
+  r.qtd[c.resultado]++
+  r.ctes++
+  r.faturas.add(c.fatura)
+  r.cobrado += c.cobrado
+  if (c.esperado !== null) {
+    r.esperado += c.esperado
+    r.cobradoAuditado += c.cobrado
+  }
+  if (c.resultado === 'a_mais') r.aMais += c.diferenca!
+  if (c.resultado === 'a_menos') r.aMenos += c.diferenca!
+}
+
+const cnpjTxt = (c: string) => c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5')
 
 export default function AbaAuditoria({ email = '' }: { email?: string }) {
   const [metodos, setMetodos] = useState<MetodoTransportadora[]>([])
   const [tabelas, setTabelas] = useState<TabelaFrete[]>([])
-  const [transp, setTransp] = useState('')
-  const [arquivo, setArquivo] = useState<{ nome: string; ctes: CteFatura[]; cnpj: string } | null>(null)
-  const [res, setRes] = useState<CteAuditado[] | null>(null)
+  const [faturas, setFaturas] = useState<Fatura[]>([])
+  const [res, setRes] = useState<CteDaFatura[] | null>(null)
   const [lendo, setLendo] = useState('')
   const [erro, setErro] = useState('')
   const [ver, setVer] = useState<ResultadoCte | 'todos'>('todos')
+  const [filtroT, setFiltroT] = useState('')
   const [aberto, setAberto] = useState<string | null>(null)
   const [regrasDb, setRegrasDb] = useState<Map<string, RegraAuditoria>>(new Map())
   const [regrasErro, setRegrasErro] = useState('')
-  const [editando, setEditando] = useState<{ desconto: string; sem: string[] } | null>(null)
+  const [editando, setEditando] = useState<{ transp: string; desconto: string; sem: string[] } | null>(null)
 
   useEffect(() => {
     listarTransportadoras()
@@ -51,19 +90,20 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
       .catch((e) => setRegrasErro(`Regras da auditoria indisponíveis (${e.message}). Rode o SQL auditoria_regras.sql no Supabase.`))
   }, [])
 
-  const ajusteDe = (t: string): AjusteSimulacao => {
-    const r = regrasDb.get(chaveTransportadora(t))
+  const ajusteDe = (t: string, mapa = regrasDb): AjusteSimulacao => {
+    const r = mapa.get(chaveTransportadora(t))
     return r ? { descontoFretePeso: r.desconto_frete_peso || 0, semTaxas: r.sem_taxas ?? [] } : {}
   }
 
   async function salvarAjuste() {
-    if (!transp || !editando) return
-    const regra: RegraAuditoria = { transportadora: chaveTransportadora(transp), desconto_frete_peso: Number(editando.desconto.replace(',', '.')) || 0, sem_taxas: editando.sem }
+    if (!editando) return
+    const regra: RegraAuditoria = { transportadora: chaveTransportadora(editando.transp), desconto_frete_peso: Number(editando.desconto.replace(',', '.')) || 0, sem_taxas: editando.sem }
     try {
       await salvarRegraAuditoria(regra, email)
-      setRegrasDb((m) => new Map(m).set(regra.transportadora, regra))
+      const mapa = new Map(regrasDb).set(regra.transportadora, regra)
+      setRegrasDb(mapa)
       setEditando(null)
-      if (arquivo) await auditar(arquivo.ctes, transp, arquivo.cnpj, { descontoFretePeso: regra.desconto_frete_peso, semTaxas: regra.sem_taxas })
+      if (res) await auditarTodas(faturas, mapa)
     } catch (e) {
       setErro((e as Error).message)
     }
@@ -71,31 +111,58 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
 
   const transportadoras = useMemo(() => [...new Set(metodos.map((m) => m.transportadora).filter((t): t is string => !!t))].sort((a, b) => a.localeCompare(b)), [metodos])
 
-  async function abrir(f?: File) {
-    if (!f) return
+  async function abrir(arquivos?: FileList | null) {
+    if (!arquivos?.length) return
     setErro('')
-    setRes(null)
-    try {
-      const ctes = lerFaturaSsw(await textoDoArquivo(f))
-      const cnpj = cnpjEmitente(ctes.find((c) => c.chave)?.chave ?? '')
-      setArquivo({ nome: f.name, ctes, cnpj })
-      const conhecida = transportadoraDoCnpj(cnpj)
-      const t = conhecida && transportadoras.find((x) => x.toUpperCase() === conhecida.toUpperCase())
-      setTransp(t || '')
-      if (t) await auditar(ctes, t, cnpj)
-    } catch (e) {
-      setErro((e as Error).message)
+    const novas: Fatura[] = []
+    const erros: string[] = []
+    for (const f of Array.from(arquivos)) {
+      try {
+        const ctes = lerFaturaSsw(await textoDoArquivo(f))
+        const cnpj = cnpjEmitente(ctes.find((c) => c.chave)?.chave ?? '')
+        const conhecida = transportadoraDoCnpj(cnpj)
+        const t = (conhecida && transportadoras.find((x) => x.toUpperCase() === conhecida.toUpperCase())) || ''
+        novas.push({ id: `${f.name}-${f.size}-${f.lastModified}`, nome: f.name, ctes, cnpj, transp: t })
+      } catch (e) {
+        erros.push(`${f.name}: ${(e as Error).message}`)
+      }
     }
+    const ids = new Set(novas.map((n) => n.id))
+    const lista = [...faturas.filter((f) => !ids.has(f.id)), ...novas]
+    setFaturas(lista)
+    if (erros.length) setErro(erros.join(' · '))
+    if (lista.length && lista.every((f) => f.transp)) await auditarTodas(lista)
+    else setRes(null)
   }
 
-  async function auditar(ctes = arquivo?.ctes, t = transp, cnpj = arquivo?.cnpj ?? '', ajuste?: AjusteSimulacao) {
-    if (!ctes || !t) return
+  function trocarTransp(id: string, t: string) {
+    setFaturas((l) => l.map((f) => (f.id === id ? { ...f, transp: t } : f)))
+    setRes(null)
+  }
+
+  function remover(id: string) {
+    const lista = faturas.filter((f) => f.id !== id)
+    setFaturas(lista)
+    setRes((r) => (r ? r.filter((c) => c.fatura !== faturas.find((f) => f.id === id)?.nome) : r))
+    if (!lista.length) setRes(null)
+  }
+
+  async function auditarTodas(lista = faturas, mapa = regrasDb) {
+    const prontas = lista.filter((f) => f.transp)
+    if (!prontas.length) return
     setErro('')
     try {
-      lembrarCnpj(cnpj, t)
       const lidas = await lerTabelasVigentes(metodos, tabelas, (f, n) => setLendo(`Lendo as tabelas de frete: ${f} de ${n}…`))
-      setRes(auditarFatura(ctes, t, lidas, ajuste ?? ajusteDe(t)))
+      const todos: CteDaFatura[] = []
+      for (const f of prontas) {
+        lembrarCnpj(f.cnpj, f.transp)
+        for (const c of auditarFatura(f.ctes, f.transp, lidas, ajusteDe(f.transp, mapa))) todos.push({ ...c, fatura: f.nome, transportadora: f.transp })
+      }
+      setRes(todos)
       setVer('todos')
+      setFiltroT('')
+      const faltam = lista.length - prontas.length
+      if (faltam) setErro(`${faltam} fatura(s) sem transportadora ficaram de fora: escolha a transportadora e audite de novo.`)
     } catch (e) {
       setErro((e as Error).message)
     } finally {
@@ -103,35 +170,43 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
     }
   }
 
-  const resumo = useMemo(() => {
-    const r = { qtd: { ok: 0, a_mais: 0, a_menos: 0, nao_auditado: 0 } as Record<ResultadoCte, number>, cobrado: 0, esperado: 0, aMais: 0, aMenos: 0, cobradoAuditado: 0 }
+  const porTransp = useMemo(() => {
+    const m = new Map<string, Resumo>()
     for (const c of res ?? []) {
-      r.qtd[c.resultado]++
-      r.cobrado += c.cobrado
-      if (c.esperado !== null) {
-        r.esperado += c.esperado
-        r.cobradoAuditado += c.cobrado
-      }
-      if (c.resultado === 'a_mais') r.aMais += c.diferenca!
-      if (c.resultado === 'a_menos') r.aMenos += c.diferenca!
+      if (!m.has(c.transportadora)) m.set(c.transportadora, novoResumo())
+      somar(m.get(c.transportadora)!, c)
     }
-    return r
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]))
   }, [res])
 
+  const filtrados = useMemo(() => (res ?? []).filter((c) => !filtroT || c.transportadora === filtroT), [res, filtroT])
+
+  const resumo = useMemo(() => {
+    const r = novoResumo()
+    for (const c of filtrados) somar(r, c)
+    return r
+  }, [filtrados])
+
   const lista = useMemo(() => {
-    const l = (res ?? []).filter((c) => ver === 'todos' || c.resultado === ver)
+    const l = filtrados.filter((c) => ver === 'todos' || c.resultado === ver)
     return [...l].sort((a, b) => (b.diferenca ?? -1e9) - (a.diferenca ?? -1e9))
-  }, [res, ver])
+  }, [filtrados, ver])
 
   async function exportar() {
-    if (!res || !arquivo) return
-    const cab = ['Resultado', 'CT-e', 'CTRC', 'Tipo', 'Emissão', 'Série', 'NF', 'Pedido', 'Cidade', 'UF', 'CEP', 'Valor NF', 'Peso real', 'M3', 'Peso calc. transp.', 'Peso usado', 'Método', 'Cobrado', 'Tabela', 'Diferença', 'Alíquota fatura', 'Composição na fatura', 'Cálculo pela tabela', 'Observação']
-    await baixarXlsx(`Auditoria ${transp} - ${arquivo.nome.replace(/\.[^.]+$/, '')}.xlsx`, [
+    if (!res) return
+    const cab = ['Transportadora', 'Fatura', 'Resultado', 'CT-e', 'CTRC', 'Tipo', 'Emissão', 'Série', 'NF', 'Pedido', 'Cidade', 'UF', 'CEP', 'Valor NF', 'Peso real', 'M3', 'Peso calc. transp.', 'Peso usado', 'Método', 'Cobrado', 'Tabela', 'Diferença', 'Alíquota fatura', 'Composição na fatura', 'Cálculo pela tabela', 'Observação']
+    const nomes = [...new Set(res.map((c) => c.transportadora))]
+    await baixarXlsx(`Auditoria ${nomes.length === 1 ? nomes[0] : `${nomes.length} transportadoras`} - ${new Date().toLocaleDateString('pt-BR').replace(/\//g, '-')}.xlsx`, [
+      {
+        nome: 'Resumo',
+        cabecalho: ['Transportadora', 'Faturas', 'CT-es', 'Total das faturas', 'Cobrado nos auditados', 'Pela tabela', 'Diferença', 'Cobrado a mais (R$)', 'Cobrado a menos (R$)', 'A mais (qtd)', 'A menos (qtd)', 'Corretos', 'Não auditados'],
+        linhas: porTransp.map(([t, r]) => [t, r.faturas.size, r.ctes, r2(r.cobrado), r2(r.cobradoAuditado), r2(r.esperado), r2(r.cobradoAuditado - r.esperado), r2(r.aMais), r2(r.aMenos), r.qtd.a_mais, r.qtd.a_menos, r.qtd.ok, r.qtd.nao_auditado]),
+      },
       {
         nome: 'CT-es',
         cabecalho: cab,
         linhas: res.map((c) => [
-          ROTULO[c.resultado], c.cte, c.ctrc, c.tipo, dataBr(c.emissao), c.serie, c.nf, c.pedido, c.cidade, c.uf, c.cepDestino, c.valorNf, c.pesoReal, c.m3, c.pesoCalc, c.pesoUsado,
+          c.transportadora, c.fatura, ROTULO[c.resultado], c.cte, c.ctrc, c.tipo, dataBr(c.emissao), c.serie, c.nf, c.pedido, c.cidade, c.uf, c.cepDestino, c.valorNf, c.pesoReal, c.m3, c.pesoCalc, c.pesoUsado,
           c.metodo, c.cobrado, c.esperado, c.diferenca, c.aliquota,
           Object.entries(c.composicao).map(([k, v]) => `${k} ${v.toFixed(2)}`).join('; '),
           c.detalhe.filter((d) => !d.info).map((d) => `${d.item} ${d.valor.toFixed(2)}`).join('; '),
@@ -141,63 +216,92 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
     ])
   }
 
-  const regras = transp ? regrasDaTransportadora(transp, ajusteDe(transp)) : []
+  const transpsDasFaturas = [...new Set(faturas.map((f) => f.transp).filter(Boolean))]
 
   return (
     <>
       <h2>Auditoria de Frete</h2>
       <p className="suave" style={{ maxWidth: 860 }}>
-        Suba a fatura da transportadora no padrão SSW (relatório "Composição dos fretes dos CTRCs", em CSV). Cada CT-e é recalculado pela tabela vigente da
+        Suba uma ou várias faturas das transportadoras no padrão SSW (relatório "Composição dos fretes dos CTRCs", em CSV). Cada CT-e é recalculado pela tabela vigente da
         Intelipost guardada no KiwiSystem: o método sai da transportadora e da série da NF (ex.: série 25 = Filial SP), com o peso maior entre real e cubado, ad
         valorem e taxas sobre o valor da NF, as regras próprias da transportadora e o ICMS da origem. Diferenças de até {moeda(TOLERANCIA)} contam como corretas.
       </p>
 
       <div className="card">
-        <div className="linha" style={{ alignItems: 'flex-end' }}>
+        <div className="linha" style={{ alignItems: 'center' }}>
           <label className="btn primario">
-            <input type="file" accept=".csv,.txt" hidden onChange={(e) => (abrir(e.target.files?.[0]), (e.target.value = ''))} />
-            Subir fatura
+            <input type="file" accept=".csv,.txt" multiple hidden onChange={(e) => (abrir(e.target.files), (e.target.value = ''))} />
+            Subir faturas
           </label>
-          <div className="campo" style={{ flex: '0 0 260px' }}>
-            <label>Transportadora da fatura</label>
-            <select value={transp} onChange={(e) => setTransp(e.target.value)}>
-              <option value="">Selecione…</option>
-              {transportadoras.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
-          </div>
-          <button className="btn" disabled={!arquivo || !transp || !!lendo} onClick={() => auditar()}>
-            Auditar
+          <button className="btn" disabled={!faturas.length || !!lendo} onClick={() => auditarTodas()}>
+            Auditar {faturas.length > 1 ? `as ${faturas.length} faturas` : ''}
           </button>
           {res && (
             <button className="btn" onClick={exportar}>
               Baixar Excel
             </button>
           )}
+          {faturas.length > 0 && (
+            <button className="btn" onClick={() => (setFaturas([]), setRes(null), setErro(''))}>
+              Limpar
+            </button>
+          )}
+          <span className="suave">Pode escolher vários arquivos de uma vez, de transportadoras diferentes.</span>
         </div>
-        {arquivo && (
-          <p className="suave" style={{ marginBottom: 0 }}>
-            {arquivo.nome}: {num(arquivo.ctes.length)} CT-e(s){arquivo.cnpj ? ` · emitente CNPJ ${arquivo.cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5')}` : ''}
-            {!transp && ' · escolha a transportadora; da próxima vez ela é reconhecida pelo CNPJ.'}
-          </p>
+        {faturas.length > 0 && (
+          <table style={{ marginTop: 10 }}>
+            <thead>
+              <tr>
+                <th>Fatura</th>
+                <th className="num">CT-es</th>
+                <th>Emitente</th>
+                <th>Transportadora</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {faturas.map((f) => (
+                <tr key={f.id}>
+                  <td>{f.nome}</td>
+                  <td className="num">{num(f.ctes.length)}</td>
+                  <td className="suave">{f.cnpj ? cnpjTxt(f.cnpj) : '—'}</td>
+                  <td>
+                    <select value={f.transp} onChange={(e) => trocarTransp(f.id, e.target.value)} style={{ minWidth: 200 }}>
+                      <option value="">Escolha (fica lembrada pelo CNPJ)…</option>
+                      {transportadoras.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>
+                    <button className="btn pequeno" onClick={() => remover(f.id)}>
+                      Tirar
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         )}
-        {transp && (
-          <p className="suave" style={{ marginBottom: 0 }}>
-            Regras de {transp}: {regras.length ? regras.join(' · ') : 'nenhuma'}{' '}
-            {!editando && !regrasErro && (
-              <button className="btn" style={{ marginLeft: 8, padding: '2px 10px' }} onClick={() => { const a = ajusteDe(transp); setEditando({ desconto: a.descontoFretePeso ? String(a.descontoFretePeso).replace('.', ',') : '', sem: a.semTaxas ?? [] }) }}>
-                Ajustes da tabela
-              </button>
-            )}
-          </p>
-        )}
-        {editando && transp && (
+        {transpsDasFaturas.map((t) => {
+          const regras = regrasDaTransportadora(t, ajusteDe(t))
+          return (
+            <p key={t} className="suave" style={{ marginBottom: 0 }}>
+              Regras de {t}: {regras.length ? regras.join(' · ') : 'nenhuma'}{' '}
+              {!editando && !regrasErro && (
+                <button className="btn pequeno" style={{ marginLeft: 8 }} onClick={() => { const a = ajusteDe(t); setEditando({ transp: t, desconto: a.descontoFretePeso ? String(a.descontoFretePeso).replace('.', ',') : '', sem: a.semTaxas ?? [] }) }}>
+                  Ajustes da tabela
+                </button>
+              )}
+            </p>
+          )
+        })}
+        {editando && (
           <div className="card" style={{ marginTop: 10, background: 'rgba(255,255,255,0.03)' }}>
             <p style={{ marginTop: 0 }}>
-              <b>Ajustes da tabela Intelipost para {transp}</b> <span className="suave">(guardados no Supabase, valem para toda a equipe)</span>
+              <b>Ajustes da tabela Intelipost para {editando.transp}</b> <span className="suave">(guardados no Supabase, valem para toda a equipe)</span>
             </p>
             <div className="linha" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}>
               <div className="campo" style={{ flex: '0 0 230px' }}>
@@ -227,11 +331,60 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
 
       {res && (
         <>
+          {porTransp.length > 1 && (
+            <div className="card" style={{ marginTop: 14 }}>
+              <b>Resultado por transportadora</b> <span className="suave">(clique numa linha para ver só ela)</span>
+              <table style={{ marginTop: 8 }}>
+                <thead>
+                  <tr>
+                    <th>Transportadora</th>
+                    <th className="num">Faturas</th>
+                    <th className="num">CT-es</th>
+                    <th className="num">Total faturado</th>
+                    <th className="num">Pela tabela</th>
+                    <th className="num">Diferença</th>
+                    <th className="num">A mais</th>
+                    <th className="num">A menos</th>
+                    <th className="num">OK</th>
+                    <th className="num">Não aud.</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {porTransp.map(([t, r]) => (
+                    <tr key={t} onClick={() => setFiltroT(filtroT === t ? '' : t)} style={{ cursor: 'pointer', background: filtroT === t ? 'rgba(235,199,67,0.12)' : undefined }}>
+                      <td>{t}</td>
+                      <td className="num">{r.faturas.size}</td>
+                      <td className="num">{num(r.ctes)}</td>
+                      <td className="num">{moeda(r.cobrado)}</td>
+                      <td className="num">{moeda(r.esperado)}</td>
+                      <td className="num" style={{ color: r.cobradoAuditado - r.esperado > TOLERANCIA ? '#ff6b6b' : undefined, fontWeight: 600 }}>{moeda(r.cobradoAuditado - r.esperado)}</td>
+                      <td className="num" style={{ color: COR.a_mais }}>
+                        {r.qtd.a_mais} · {moeda(r.aMais)}
+                      </td>
+                      <td className="num" style={{ color: COR.a_menos }}>
+                        {r.qtd.a_menos} · {moeda(r.aMenos)}
+                      </td>
+                      <td className="num">{r.qtd.ok}</td>
+                      <td className="num">{r.qtd.nao_auditado}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {filtroT && (
+            <p className="suave" style={{ margin: '10px 0 0' }}>
+              Mostrando só {filtroT}.{' '}
+              <button className="btn pequeno" onClick={() => setFiltroT('')}>
+                Ver todas
+              </button>
+            </p>
+          )}
           <div className="kpis" style={{ marginTop: 14 }}>
             <div className="kpi">
-              <div className="rotulo">Total da fatura</div>
+              <div className="rotulo">Total {resumo.faturas.size > 1 ? 'das faturas' : 'da fatura'}</div>
               <div className="valor">{moeda(resumo.cobrado)}</div>
-              <div className="suave">{num(res.length)} CT-e(s)</div>
+              <div className="suave">{num(resumo.ctes)} CT-e(s) em {resumo.faturas.size} fatura(s)</div>
             </div>
             <div className="kpi">
               <div className="rotulo">Pela tabela (auditados)</div>
@@ -250,7 +403,7 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
           <div className="linha" style={{ margin: '12px 0' }}>
             {(['todos', 'a_mais', 'a_menos', 'ok', 'nao_auditado'] as const).map((k) => (
               <button key={k} className={`btn ${ver === k ? 'primario' : ''}`} onClick={() => setVer(k)}>
-                {k === 'todos' ? `Todos (${num(res.length)})` : `${ROTULO[k]} (${num(resumo.qtd[k])})`}
+                {k === 'todos' ? `Todos (${num(filtrados.length)})` : `${ROTULO[k]} (${num(resumo.qtd[k])})`}
               </button>
             ))}
           </div>
@@ -274,7 +427,7 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
               </thead>
               <tbody>
                 {lista.slice(0, 1500).map((c) => (
-                  <Fragment key={c.ctrc + c.cte}>
+                  <Fragment key={c.fatura + c.ctrc + c.cte}>
                     <tr>
                       <td style={{ color: COR[c.resultado] }}>{CURTO[c.resultado]}</td>
                       <td>
