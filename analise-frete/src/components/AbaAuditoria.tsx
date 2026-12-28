@@ -97,6 +97,27 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
   const [avisoAberto, setAvisoAberto] = useState(false)
   const [historico, setHistorico] = useState('')
 
+  // Aviso simples: cada nota repetida uma vez, com as faturas em que aparece (transportadora só quando há mais de uma).
+  const notasDuplicadas = useMemo(() => {
+    const m = new Map<string, Map<string, string>>()
+    for (const r of repetidas) {
+      const nota = `${r.nf}-${r.serie}`
+      if (!m.has(nota)) m.set(nota, new Map())
+      const f = m.get(nota)!
+      f.set(`${r.atual.transportadora}|${r.atual.numFatura}`, r.atual.transportadora)
+      f.set(`${r.outra.transportadora}|${r.outra.fatura}`, r.outra.transportadora)
+    }
+    return [...m.entries()].map(([nota, f]) => {
+      const varias = new Set(f.values()).size > 1
+      const faturas = [...f.keys()]
+        .map((k) => k.split('|'))
+        .sort((a, b) => a[1].localeCompare(b[1], 'pt-BR', { numeric: true }))
+        .map(([t, n]) => (varias ? `${n} (${t})` : n))
+        .join(', ')
+      return { nota, faturas }
+    })
+  }, [repetidas])
+
   useEffect(() => {
     listarTransportadoras()
       .then(({ metodos, tabelas }) => (setMetodos(metodos), setTabelas(tabelas)))
@@ -420,15 +441,28 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
       {avisoAberto && repetidas.length > 0 && (
         <div className="modal-fundo">
           <div className="modal">
-            <h3 style={{ marginTop: 0 }}>Atenção: {repetidas.length === 1 ? 'nota já auditada' : `${num(repetidas.length)} notas já auditadas`}</h3>
+            <h3 style={{ marginTop: 0 }}>Notas fiscais duplicadas</h3>
             <div style={{ maxHeight: '55vh', overflowY: 'auto' }}>
-              {repetidas.slice(0, 300).map((r, i) => (
-                <p key={i} style={{ margin: '6px 0' }}>
-                  A nota <b>{r.nf}-{r.serie}</b> (CT-e {r.atual.cte}, fatura {r.atual.numFatura} da {r.atual.transportadora}) já foi auditada na fatura <b>{r.outra.fatura}</b>, da transportadora{' '}
-                  <b>{r.outra.transportadora}</b> (CT-e {r.outra.cte}{r.outra.tipo ? `, ${r.outra.tipo}` : ''}{r.outra.quando ? `, ${r.outra.quando}` : ''}).
-                </p>
-              ))}
-              {repetidas.length > 300 && <p className="suave">… e mais {num(repetidas.length - 300)}. Todas ficam no quadro abaixo e no Excel.</p>}
+              <table>
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Nota fiscal</th>
+                    <th>Faturas relacionadas</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {notasDuplicadas.map((d, i) => (
+                    <tr key={d.nota}>
+                      <td>{i + 1}</td>
+                      <td>
+                        <b>{d.nota}</b>
+                      </td>
+                      <td>{d.faturas}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
             <div className="linha" style={{ marginTop: 14, justifyContent: 'flex-end' }}>
               <button className="btn primario" onClick={() => setAvisoAberto(false)}>
