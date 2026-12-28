@@ -23,6 +23,7 @@ import type { MetodoTransportadora, TabelaFrete } from '../lib/transportadoras'
 // Auditoria de faturas de frete: confere cada CT-e da fatura com a tabela vigente da Intelipost.
 
 const ROTULO: Record<ResultadoCte, string> = { a_mais: 'Cobrado a mais', a_menos: 'Cobrado a menos', ok: 'Correto', nao_auditado: 'Não auditado' }
+const CURTO: Record<ResultadoCte, string> = { a_mais: 'A mais', a_menos: 'A menos', ok: 'OK', nao_auditado: 'Não auditado' }
 const COR: Partial<Record<ResultadoCte, string>> = { a_mais: '#ff6b6b', a_menos: '#EBC743', ok: '#4caf50' }
 const moeda = (x: number | null) => (x === null ? '—' : x.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }))
 const dataBr = (s: string) => (s ? s.split('-').reverse().join('/') : '—')
@@ -254,21 +255,20 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
             ))}
           </div>
 
-          <div className="card" style={{ overflowX: 'auto' }}>
+          <div className="card auditoria" style={{ padding: '8px 6px' }}>
             <table>
               <thead>
                 <tr>
-                  <th>Resultado</th>
-                  <th>CT-e</th>
-                  <th>Emissão</th>
-                  <th>NF / série</th>
+                  <th>Status</th>
+                  <th>CT-e / emissão</th>
+                  <th>NF-série</th>
                   <th>Destino</th>
                   <th className="num">Peso</th>
                   <th className="num">Valor NF</th>
                   <th>Método</th>
                   <th className="num">Cobrado</th>
                   <th className="num">Tabela</th>
-                  <th className="num">Diferença</th>
+                  <th className="num">Dif.</th>
                   <th />
                 </tr>
               </thead>
@@ -276,16 +276,18 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
                 {lista.slice(0, 1500).map((c) => (
                   <Fragment key={c.ctrc + c.cte}>
                     <tr>
-                      <td style={{ color: COR[c.resultado], whiteSpace: 'nowrap' }}>{ROTULO[c.resultado]}</td>
+                      <td style={{ color: COR[c.resultado] }}>{CURTO[c.resultado]}</td>
                       <td>
                         {c.cte}
-                        <div className="suave">{c.tipo}</div>
+                        <div className="suave">
+                          {dataBr(c.emissao)}
+                          {c.tipo && c.tipo !== 'NORMAL' ? ` · ${c.tipo}` : ''}
+                        </div>
                       </td>
-                      <td style={{ whiteSpace: 'nowrap' }}>{dataBr(c.emissao)}</td>
                       <td>
                         {c.nf}-{c.serie}
                       </td>
-                      <td>
+                      <td className="quebra">
                         {c.cidade} ({c.uf})<div className="suave">{c.cepDestino.replace(/^(\d{5})/, '$1-')}</div>
                       </td>
                       <td className="num">
@@ -293,31 +295,31 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
                         {c.pesoCalc && Math.abs(c.pesoCalc - c.pesoUsado) > 0.01 ? <div className="suave">transp.: {c.pesoCalc.toLocaleString('pt-BR')}</div> : null}
                       </td>
                       <td className="num">{moeda(c.valorNf)}</td>
-                      <td className="suave">{c.metodo || '—'}</td>
+                      <td className="suave quebra">{c.metodo || '—'}</td>
                       <td className="num">{moeda(c.cobrado)}</td>
                       <td className="num">{moeda(c.esperado)}</td>
-                      <td className="num" style={{ color: COR[c.resultado] }}>
+                      <td className="num" style={{ color: COR[c.resultado], fontWeight: 600 }}>
                         {moeda(c.diferenca)}
                       </td>
                       <td>
-                        <button className="btn" onClick={() => setAberto(aberto === c.ctrc + c.cte ? null : c.ctrc + c.cte)}>
-                          {aberto === c.ctrc + c.cte ? 'Fechar' : 'Detalhe'}
+                        <button className="btn pequeno" onClick={() => setAberto(aberto === c.ctrc + c.cte ? null : c.ctrc + c.cte)}>
+                          {aberto === c.ctrc + c.cte ? 'Fechar' : 'Ver'}
                         </button>
                       </td>
                     </tr>
                     {c.motivo && aberto !== c.ctrc + c.cte && (
                       <tr>
                         <td />
-                        <td colSpan={11} className="suave" style={{ paddingTop: 0 }}>
+                        <td colSpan={10} className="suave quebra" style={{ paddingTop: 0 }}>
                           {c.motivo}
                         </td>
                       </tr>
                     )}
                     {aberto === c.ctrc + c.cte && (
                       <tr>
-                        <td colSpan={12}>
-                          <div className="linha" style={{ alignItems: 'flex-start', gap: 24 }}>
-                            <div style={{ flex: 1, minWidth: 280 }}>
+                        <td colSpan={11} className="quebra">
+                          <div className="linha" style={{ alignItems: 'flex-start', gap: 24, flexWrap: 'wrap' }}>
+                            <div style={{ flex: '1 1 260px' }}>
                               <b>Na fatura (SSW)</b>
                               <table>
                                 <tbody>
@@ -336,7 +338,7 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
                                 </tbody>
                               </table>
                             </div>
-                            <div style={{ flex: 1.4, minWidth: 320 }}>
+                            <div style={{ flex: '1.6 1 380px' }}>
                               <b>Pela tabela da Intelipost</b>
                               {c.detalhe.length ? (
                                 <table>
