@@ -13,9 +13,10 @@ import {
   type CteFatura,
   type ResultadoCte,
 } from '../lib/auditoria'
-import { buscarNotasAuditadas, listarRegrasAuditoria, listarTransportadoras, salvarFaturaAuditada, salvarRegraAuditoria, type RegraAuditoria } from '../lib/dados'
+import { buscarNotasAuditadas, buscarPedidosPorNf, listarRegrasAuditoria, resumoPedidosIntelipost, salvarPedidosIntelipost, listarTransportadoras, salvarFaturaAuditada, salvarRegraAuditoria, type RegraAuditoria } from '../lib/dados'
 import { NOMES_TAXAS, type AjusteSimulacao } from '../lib/tabelaIntelipost'
 import { num } from '../lib/formato'
+import { conferirComPedido, lerPedidosIntelipost, ROTULO_CAMPO, type CampoConferido, type Divergencia, type PedidoIntelipost } from '../lib/pedidosIntelipost'
 import { lerTabelasVigentes } from '../lib/leilao'
 import { baixarXlsx } from '../lib/planilha'
 import type { MetodoTransportadora, TabelaFrete } from '../lib/transportadoras'
@@ -96,6 +97,73 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
   const [repetidas, setRepetidas] = useState<NotaRepetida[]>([])
   const [avisoAberto, setAvisoAberto] = useState(false)
   const [historico, setHistorico] = useState('')
+  const [basePedidos, setBasePedidos] = useState<{ total: number; de: string | null; ate: string | null; atualizado: string | null } | null>(null)
+  const [pedidosMsg, setPedidosMsg] = useState('')
+  const [enviandoPedidos, setEnviandoPedidos] = useState(false)
+  const [passos, setPassos] = useState(false)
+  const [conferencia, setConferencia] = useState<Map<string, { pedido: PedidoIntelipost | null; divergencias: Divergencia[] }> | null>(null)
+  const [verCampo, setVerCampo] = useState<CampoConferido | ''>('')
+
+  const carregarBasePedidos = () =>
+    resumoPedidosIntelipost()
+      .then(setBasePedidos)
+      .catch((e) => setPedidosMsg(`Base de pedidos indisponível: ${(e as Error).message}. Rode o SQL auditoria_pedidos.sql no Supabase.`))
+  useEffect(() => {
+    carregarBasePedidos()
+  }, [])
+
+  async function subirPedidos(arquivo?: File | null) {
+    if (!arquivo || enviandoPedidos) return
+    setEnviandoPedidos(true)
+    try {
+      setPedidosMsg('Lendo o Excel da Intelipost…')
+      const ps = await lerPedidosIntelipost(arquivo, (n) => setPedidosMsg(`Lendo o Excel da Intelipost: ${num(n)} pedidos…`))
+      if (!ps.length) throw new Error('Nenhum pedido com nota fiscal no arquivo.')
+      await salvarPedidosIntelipost(ps, (n) => setPedidosMsg(`Guardando a base de pedidos: ${num(n)} de ${num(ps.length)}…`))
+      setPedidosMsg(`${num(ps.length)} pedidos guardados.`)
+      await carregarBasePedidos()
+      if (res) await conferirPedidos(res)
+    } catch (e) {
+      setPedidosMsg((e as Error).message)
+    } finally {
+      setEnviandoPedidos(false)
+    }
+  }
+
+  /** Confere cada CT-e com o pedido da Intelipost da mesma NF: nota, peso, valor da NF, CEP e transportadora. */
+  async function conferirPedidos(todos: CteDaFatura[]) {
+    setConferencia(null)
+    setVerCampo('')
+    try {
+      const pedidos = await buscarPedidosPorNf(todos.map((c) => semZeros(c.nf)))
+      if (!pedidos.length) return
+      const porNf = new Map<string, PedidoIntelipost[]>()
+      for (const p of pedidos) {
+        if (!porNf.has(p.nf)) porNf.set(p.nf, [])
+        porNf.get(p.nf)!.push(p)
+      }
+      const m = new Map<string, { pedido: PedidoIntelipost | null; divergencias: Divergencia[] }>()
+      for (const c of todos) m.set(chaveCte(c), conferirComPedido(c, c.transportadora, porNf.get(semZeros(c.nf)) ?? []))
+      setConferencia(m)
+    } catch (e) {
+      setPedidosMsg(`Conferência com os pedidos: ${(e as Error).message}`)
+    }
+  }
+
+  const divergencias = useMemo(() => {
+    if (!res || !conferencia) return []
+    const out: { c: CteDaFatura; d: Divergencia; pedido: PedidoIntelipost | null }[] = []
+    for (const c of res) {
+      const r = conferencia.get(chaveCte(c))
+      for (const d of r?.divergencias ?? []) out.push({ c, d, pedido: r!.pedido })
+    }
+    return out
+  }, [res, conferencia])
+  const qtdPorCampo = useMemo(() => {
+    const q: Partial<Record<CampoConferido, number>> = {}
+    for (const { d } of divergencias) q[d.campo] = (q[d.campo] ?? 0) + 1
+    return q
+  }, [divergencias])
 
   // Aviso simples: cada nota repetida uma vez, com as faturas em que aparece (transportadora só quando há mais de uma).
   const notasDuplicadas = useMemo(() => {
@@ -200,6 +268,7 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
       }
       setRes(todos)
       await guardarNoHistorico(todos)
+      await conferirPedidos(todos)
       setVer('todos')
       setFiltroT('')
       const faltam = lista.length - prontas.length
@@ -310,6 +379,15 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
             },
           ]
         : []),
+      ...(divergencias.length
+        ? [
+            {
+              nome: 'Conferência pedidos',
+              cabecalho: ['NF', 'Série', 'Pedido', 'Transportadora', 'Fatura', 'CT-e', 'Diferença em', 'Na fatura', 'No pedido Intelipost'],
+              linhas: divergencias.map(({ c, d, pedido }) => [c.nf, c.serie, pedido?.pedido ?? '', c.transportadora, c.numFatura, c.cte, ROTULO_CAMPO[d.campo], d.fatura, d.pedido]),
+            },
+          ]
+        : []),
       {
         nome: 'CT-es',
         cabecalho: cab,
@@ -334,6 +412,34 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
         Intelipost guardada no KiwiSystem: o método sai da transportadora e da série da NF (ex.: série 25 = Filial SP), com o peso maior entre real e cubado, ad
         valorem e taxas sobre o valor da NF, as regras próprias da transportadora e o ICMS da origem. Diferenças de até {moeda(TOLERANCIA)} contam como corretas.
       </p>
+
+      <div className="card" style={{ marginBottom: 14 }}>
+        <div className="linha" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+          <b>Base de pedidos Intelipost</b>
+          <span className="suave">
+            {basePedidos
+              ? basePedidos.total
+                ? `${num(basePedidos.total)} pedidos${basePedidos.de ? ` criados de ${dataBr(basePedidos.de)} a ${dataBr(basePedidos.ate ?? '')}` : ''} · atualizada em ${basePedidos.atualizado ? new Date(basePedidos.atualizado).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '—'}`
+                : 'vazia: suba a exportação de pedidos antes de auditar'
+              : ''}
+          </span>
+          <a className="btn" style={{ textDecoration: 'none' }} href="https://secure.intelipost.com.br/order/management" target="_blank" rel="noreferrer" onClick={() => setPassos(true)}>
+            Coletar pedidos na Intelipost
+          </a>
+          <label className={`btn ${basePedidos && !basePedidos.total ? 'primario' : ''}`} style={{ opacity: enviandoPedidos ? 0.6 : 1 }}>
+            <input type="file" accept=".xlsx" hidden disabled={enviandoPedidos} onChange={(e) => (subirPedidos(e.target.files?.[0]), (e.target.value = ''))} />
+            Subir Excel de pedidos
+          </label>
+        </div>
+        {passos && (
+          <ol className="suave" style={{ margin: '8px 0 0', paddingLeft: 20 }}>
+            <li>Na Intelipost (abriu em outra aba), em Gestão de Pedidos, clique em Personalizar e escolha 90 dias.</li>
+            <li>Desça até a Lista de pedidos e clique em "Exportar todos os pedidos". Quando o relatório ficar pronto, clique em "Fazer download".</li>
+            <li>Volte aqui e clique em "Subir Excel de pedidos" com o arquivo baixado (transactions_….xlsx). Pedidos que já estão na base são atualizados.</li>
+          </ol>
+        )}
+        {pedidosMsg && <p className="suave" style={{ marginBottom: 0 }}>{pedidosMsg}</p>}
+      </div>
 
       <div className="card">
         <div className="linha" style={{ alignItems: 'center' }}>
@@ -516,6 +622,59 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
               </table>
             </div>
           )}
+          {conferencia && (
+            <div className="card" style={{ marginTop: 14, borderLeft: `3px solid ${divergencias.length ? '#EBC743' : '#4caf50'}` }}>
+              <b>Conferência com os pedidos da Intelipost</b>{' '}
+              <span className="suave">
+                {divergencias.length
+                  ? `${num(new Set(divergencias.map((x) => chaveCte(x.c))).size)} de ${num(res.length)} CT-es com diferença:`
+                  : `os ${num(res.length)} CT-es batem com os pedidos (nota, peso, valor da NF, CEP e transportadora).`}
+              </span>{' '}
+              {(Object.keys(ROTULO_CAMPO) as CampoConferido[])
+                .filter((k) => qtdPorCampo[k])
+                .map((k) => (
+                  <button key={k} className={`btn pequeno ${verCampo === k ? 'primario' : ''}`} style={{ marginLeft: 6 }} onClick={() => setVerCampo(verCampo === k ? '' : k)}>
+                    {ROTULO_CAMPO[k]} ({num(qtdPorCampo[k]!)})
+                  </button>
+                ))}
+              {divergencias.length > 0 && (
+                <div style={{ maxHeight: 420, overflowY: 'auto', marginTop: 8 }}>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>NF-série</th>
+                        <th>CT-e / fatura</th>
+                        <th>Diferença em</th>
+                        <th>Na fatura</th>
+                        <th>No pedido Intelipost</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {divergencias
+                        .filter((x) => !verCampo || x.d.campo === verCampo)
+                        .map(({ c, d, pedido }, i) => (
+                          <tr key={i}>
+                            <td>
+                              {c.nf}-{c.serie}
+                              {pedido && <div className="suave">{pedido.pedido}</div>}
+                            </td>
+                            <td>
+                              {c.cte}
+                              <div className="suave">
+                                {c.transportadora} · fatura {c.numFatura}
+                              </div>
+                            </td>
+                            <td>{ROTULO_CAMPO[d.campo]}</td>
+                            <td>{d.fatura}</td>
+                            <td>{d.pedido}</td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
           {porTransp.length > 1 && (
             <div className="card" style={{ marginTop: 14 }}>
               <b>Resultado por transportadora</b> <span className="suave">(clique numa linha para ver só ela)</span>
@@ -617,6 +776,11 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
                       <td style={{ color: COR[c.resultado] }}>
                         {CURTO[c.resultado]}
                         {repetidasPorCte.has(chaveCte(c)) && <div className="chip" title="Nota já auditada em outra fatura">repetida</div>}
+                        {!!conferencia?.get(chaveCte(c))?.divergencias.length && (
+                          <div className="chip" title={conferencia.get(chaveCte(c))!.divergencias.map((d) => `${ROTULO_CAMPO[d.campo]}: fatura ${d.fatura} × pedido ${d.pedido}`).join('\n')}>
+                            pedido ≠
+                          </div>
+                        )}
                       </td>
                       <td>
                         {c.cte}
