@@ -3,6 +3,7 @@ import type { BaseCidades } from './cidades'
 import type { BasePedidos } from './pedidosBase'
 import type { TabelaIntelipost } from './tabelaIntelipost'
 import type { BaseCotacao } from './cotacao'
+import type { PedidoIntelipost } from './pedidosIntelipost'
 import type { BaseJadlog } from './jadlog'
 import type { PrazoColetado, PrazoMetodo } from './prazosManuseio'
 import type { MetodoTransportadora, TabelaFrete } from './transportadoras'
@@ -631,4 +632,45 @@ function gravarLocal(chave: string, valor: unknown) {
   } catch {
     // Sem armazenamento disponível: os dados ficam só na sessão.
   }
+}
+
+// ---------- Base de pedidos da Intelipost (conferência da auditoria) ----------
+/** Grava (atualiza ou acrescenta) os pedidos da exportação da Intelipost, em lotes. */
+export async function salvarPedidosIntelipost(pedidos: PedidoIntelipost[], progresso?: (feitos: number) => void): Promise<void> {
+  const sb = precisaSupabase()
+  const agora = new Date().toISOString()
+  // A mesma chave repetida no mesmo lote faz o upsert falhar: fica a última.
+  const unicos = [...new Map(pedidos.map((p) => [`${p.serie}|${p.nf}|${p.pedido}`, p])).values()]
+  for (let i = 0; i < unicos.length; i += 2000) {
+    const { error } = await sb.from('auditoria_pedidos').upsert(unicos.slice(i, i + 2000).map((p) => ({ ...p, atualizado_em: agora })), { onConflict: 'serie,nf,pedido' })
+    if (error) throw new Error(error.message)
+    progresso?.(Math.min(i + 2000, unicos.length))
+  }
+}
+
+/** Quantos pedidos há na base, do mais antigo ao mais recente, e quando foi o último envio. */
+export async function resumoPedidosIntelipost(): Promise<{ total: number; de: string | null; ate: string | null; atualizado: string | null }> {
+  const sb = precisaSupabase()
+  const [qtd, velho, novo, ult] = await Promise.all([
+    sb.from('auditoria_pedidos').select('nf', { count: 'exact', head: true }),
+    sb.from('auditoria_pedidos').select('criado_em').not('criado_em', 'is', null).order('criado_em').limit(1),
+    sb.from('auditoria_pedidos').select('criado_em').not('criado_em', 'is', null).order('criado_em', { ascending: false }).limit(1),
+    sb.from('auditoria_pedidos').select('atualizado_em').order('atualizado_em', { ascending: false }).limit(1),
+  ])
+  const erro = qtd.error ?? velho.error ?? novo.error ?? ult.error
+  if (erro) throw new Error(erro.message)
+  return { total: qtd.count ?? 0, de: velho.data?.[0]?.criado_em ?? null, ate: novo.data?.[0]?.criado_em ?? null, atualizado: ult.data?.[0]?.atualizado_em ?? null }
+}
+
+/** Pedidos da base com essas notas (número da NF sem zeros à esquerda). */
+export async function buscarPedidosPorNf(nfs: string[]): Promise<PedidoIntelipost[]> {
+  const sb = precisaSupabase()
+  const unicas = [...new Set(nfs.filter(Boolean))]
+  const out: PedidoIntelipost[] = []
+  for (let i = 0; i < unicas.length; i += 200) {
+    const { data, error } = await sb.from('auditoria_pedidos').select('serie, nf, pedido, cep, uf, cidade, valor_nf, peso, metodo, transportadora, criado_em').in('nf', unicas.slice(i, i + 200))
+    if (error) throw new Error(error.message)
+    for (const r of data ?? []) out.push({ ...(r as PedidoIntelipost), valor_nf: r.valor_nf === null ? null : Number(r.valor_nf), peso: r.peso === null ? null : Number(r.peso) })
+  }
+  return out
 }
