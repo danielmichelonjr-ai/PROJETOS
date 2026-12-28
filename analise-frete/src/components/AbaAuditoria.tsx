@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import {
   auditarFatura,
   chaveTransportadora,
@@ -163,9 +163,12 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
     if (!lista.length) setRes(null)
   }
 
+  // Uma auditoria por vez: duas rodando juntas gravariam os CT-es em dobro no histórico.
+  const rodando = useRef(false)
   async function auditarTodas(lista = faturas, mapa = regrasDb) {
     const prontas = lista.filter((f) => f.transp)
-    if (!prontas.length) return
+    if (!prontas.length || rodando.current) return
+    rodando.current = true
     setErro('')
     try {
       const lidas = await lerTabelasVigentes(metodos, tabelas, (f, n) => setLendo(`Lendo as tabelas de frete: ${f} de ${n}…`))
@@ -183,6 +186,7 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
     } catch (e) {
       setErro((e as Error).message)
     } finally {
+      rodando.current = false
       setLendo('')
     }
   }
