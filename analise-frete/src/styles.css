@@ -177,3 +177,9 @@ details > summary { cursor: pointer; color: var(--amarelo); }
 .auditoria th, .auditoria td { padding: 6px 6px; }
 .auditoria td.quebra, .auditoria td.quebra td { white-space: normal; }
 .auditoria td.quebra table td { padding: 4px 6px; }
+
+/* Janela de aviso que só fecha no botão. */
+.modal-fundo { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 20px; }
+.modal { background: var(--superficie); border: 1px solid var(--amarelo); border-radius: 10px; padding: 20px 24px; max-width: 760px; width: 100%; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); }
+.menu-item.sub { padding-left: 30px; font-size: 0.85rem; }
+.menu-item.sub::before { content: '↳ '; opacity: 0.6; }

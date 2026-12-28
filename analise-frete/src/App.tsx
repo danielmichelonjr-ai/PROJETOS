@@ -10,10 +10,11 @@ import { aoMudarSessao, definirSenha, modoDemo, sair, usuarioAtual, type Usuario
 // Carregada só quando aberta: traz o d3 (gráficos), que pesa no primeiro acesso.
 const AbaCotacao = lazy(() => import('./components/AbaCotacao'))
 const AbaAuditoria = lazy(() => import('./components/AbaAuditoria'))
+const AbaAuditoriaHistorico = lazy(() => import('./components/AbaAuditoriaHistorico'))
 
-type Aba = 'competitividade' | 'importacao' | 'jadlog' | 'cotacao' | 'prazos' | 'transportadoras' | 'auditoria'
+type Aba = 'competitividade' | 'importacao' | 'jadlog' | 'cotacao' | 'prazos' | 'transportadoras' | 'auditoria' | 'auditoria_historico'
 
-const MENU: { id: Aba; rotulo: string }[] = [
+const MENU: { id: Aba; rotulo: string; sub?: boolean }[] = [
   { id: 'competitividade', rotulo: 'Competitividade de frete' },
   { id: 'importacao', rotulo: 'Importar propostas · Intelipost' },
   { id: 'jadlog', rotulo: "Validação SKU's Jadlog" },
@@ -21,6 +22,7 @@ const MENU: { id: Aba; rotulo: string }[] = [
   { id: 'prazos', rotulo: 'Prazos de Manuseio' },
   { id: 'transportadoras', rotulo: 'Transportadoras' },
   { id: 'auditoria', rotulo: 'Auditoria de Frete' },
+  { id: 'auditoria_historico', rotulo: 'Histórico', sub: true },
 ]
 
 export default function App() {
@@ -69,7 +71,7 @@ export default function App() {
       <div className="layout">
         <nav className="menu" aria-label="Menu principal">
           {MENU.map((m) => (
-            <button key={m.id} className={`menu-item ${aba === m.id ? 'ativo' : ''}`} onClick={() => setAba(m.id)}>
+            <button key={m.id} className={`menu-item ${m.sub ? 'sub' : ''} ${aba === m.id ? 'ativo' : ''}`} onClick={() => setAba(m.id)}>
               {m.rotulo}
             </button>
           ))}
@@ -88,6 +90,11 @@ export default function App() {
           {aba === 'auditoria' && (
             <Suspense fallback={<p className="suave">Carregando…</p>}>
               <AbaAuditoria email={usuario.email} />
+            </Suspense>
+          )}
+          {aba === 'auditoria_historico' && (
+            <Suspense fallback={<p className="suave">Carregando…</p>}>
+              <AbaAuditoriaHistorico />
             </Suspense>
           )}
         </main>

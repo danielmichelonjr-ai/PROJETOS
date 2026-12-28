@@ -13,7 +13,7 @@ import {
   type CteFatura,
   type ResultadoCte,
 } from '../lib/auditoria'
-import { listarRegrasAuditoria, listarTransportadoras, salvarRegraAuditoria, type RegraAuditoria } from '../lib/dados'
+import { buscarNotasAuditadas, listarRegrasAuditoria, listarTransportadoras, salvarFaturaAuditada, salvarRegraAuditoria, type RegraAuditoria } from '../lib/dados'
 import { NOMES_TAXAS, type AjusteSimulacao } from '../lib/tabelaIntelipost'
 import { num } from '../lib/formato'
 import { lerTabelasVigentes } from '../lib/leilao'
@@ -37,7 +37,20 @@ interface Fatura {
   transp: string
 }
 
-type CteDaFatura = CteAuditado & { fatura: string; transportadora: string }
+/** CT-e auditado com o arquivo de origem, a transportadora e o número da fatura (do SSW, ou o nome do arquivo). */
+type CteDaFatura = CteAuditado & { arquivo: string; transportadora: string; numFatura: string }
+
+/** Nota que já apareceu em outra fatura (no histórico ou nesta mesma auditoria). */
+interface NotaRepetida {
+  chave: string
+  nf: string
+  serie: string
+  atual: CteDaFatura
+  outra: { transportadora: string; fatura: string; cte: string; tipo: string; cobrado: number | null; quando: string }
+}
+
+const semZeros = (s: string) => (s || '').replace(/^0+(?=\d)/, '')
+const chaveCte = (c: { transportadora: string; numFatura: string; cte: string }) => `${c.transportadora}|${c.numFatura}|${c.cte}`
 
 interface Resumo {
   qtd: Record<ResultadoCte, number>
@@ -55,7 +68,7 @@ const novoResumo = (): Resumo => ({ qtd: { ok: 0, a_mais: 0, a_menos: 0, nao_aud
 function somar(r: Resumo, c: CteDaFatura) {
   r.qtd[c.resultado]++
   r.ctes++
-  r.faturas.add(c.fatura)
+  r.faturas.add(`${c.transportadora}|${c.numFatura}`)
   r.cobrado += c.cobrado
   if (c.esperado !== null) {
     r.esperado += c.esperado
@@ -80,6 +93,9 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
   const [regrasDb, setRegrasDb] = useState<Map<string, RegraAuditoria>>(new Map())
   const [regrasErro, setRegrasErro] = useState('')
   const [editando, setEditando] = useState<{ transp: string; desconto: string; sem: string[] } | null>(null)
+  const [repetidas, setRepetidas] = useState<NotaRepetida[]>([])
+  const [avisoAberto, setAvisoAberto] = useState(false)
+  const [historico, setHistorico] = useState('')
 
   useEffect(() => {
     listarTransportadoras()
@@ -143,7 +159,7 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
   function remover(id: string) {
     const lista = faturas.filter((f) => f.id !== id)
     setFaturas(lista)
-    setRes((r) => (r ? r.filter((c) => c.fatura !== faturas.find((f) => f.id === id)?.nome) : r))
+    setRes((r) => (r ? r.filter((c) => c.arquivo !== faturas.find((f) => f.id === id)?.nome) : r))
     if (!lista.length) setRes(null)
   }
 
@@ -156,9 +172,10 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
       const todos: CteDaFatura[] = []
       for (const f of prontas) {
         lembrarCnpj(f.cnpj, f.transp)
-        for (const c of auditarFatura(f.ctes, f.transp, lidas, ajusteDe(f.transp, mapa))) todos.push({ ...c, fatura: f.nome, transportadora: f.transp })
+        for (const c of auditarFatura(f.ctes, f.transp, lidas, ajusteDe(f.transp, mapa))) todos.push({ ...c, arquivo: f.nome, transportadora: f.transp, numFatura: semZeros(c.fatura) || f.nome.replace(/\.[^.]+$/, '') })
       }
       setRes(todos)
+      await guardarNoHistorico(todos)
       setVer('todos')
       setFiltroT('')
       const faltam = lista.length - prontas.length
@@ -169,6 +186,63 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
       setLendo('')
     }
   }
+
+  /** Confere notas já auditadas (histórico e esta auditoria) e grava cada fatura no histórico. */
+  async function guardarNoHistorico(todos: CteDaFatura[]) {
+    setRepetidas([])
+    setHistorico('Conferindo o histórico de faturas auditadas…')
+    try {
+      const grupos = new Map<string, CteDaFatura[]>()
+      for (const c of todos) {
+        const k = `${c.transportadora}|${c.numFatura}`
+        if (!grupos.has(k)) grupos.set(k, [])
+        grupos.get(k)!.push(c)
+      }
+      const anteriores = await buscarNotasAuditadas(todos.map((c) => semZeros(c.nf)))
+      const rep: NotaRepetida[] = []
+      const vistas = new Map<string, CteDaFatura[]>()
+      for (const c of todos) {
+        const nf = semZeros(c.nf)
+        const serie = semZeros(c.serie)
+        const k = `${nf}-${serie}`
+        for (const a of anteriores) {
+          if (a.nf !== nf || semZeros(a.serie) !== serie) continue
+          if (a.transportadora === c.transportadora && a.fatura === c.numFatura) continue
+          rep.push({ chave: chaveCte(c), nf, serie, atual: c, outra: { transportadora: a.transportadora, fatura: a.fatura, cte: a.cte, tipo: a.tipo, cobrado: a.cobrado, quando: a.auditado_em ? new Date(a.auditado_em).toLocaleDateString('pt-BR') : '' } })
+        }
+        for (const o of vistas.get(k) ?? []) {
+          rep.push({ chave: chaveCte(c), nf, serie, atual: c, outra: { transportadora: o.transportadora, fatura: o.numFatura, cte: o.cte, tipo: o.tipo, cobrado: o.cobrado, quando: o.transportadora === c.transportadora && o.numFatura === c.numFatura ? 'na mesma fatura' : 'nesta auditoria' } })
+        }
+        vistas.set(k, [...(vistas.get(k) ?? []), c])
+      }
+      for (const [, cs] of grupos) {
+        const r = novoResumo()
+        for (const c of cs) somar(r, c)
+        const f0 = cs[0]
+        const fat = faturas.find((f) => f.nome === f0.arquivo)
+        await salvarFaturaAuditada(
+          {
+            transportadora: f0.transportadora, fatura: f0.numFatura, arquivo: f0.arquivo, cnpj: fat?.cnpj || null, qtd_ctes: r.ctes,
+            total_cobrado: r2(r.cobrado), total_tabela: r2(r.esperado), cobrado_auditado: r2(r.cobradoAuditado), a_mais: r2(r.aMais), a_menos: r2(r.aMenos),
+            corretos: r.qtd.ok, nao_auditados: r.qtd.nao_auditado,
+          },
+          cs.map((c) => ({
+            transportadora: c.transportadora, fatura: c.numFatura, cte: c.cte, ctrc: c.ctrc, tipo: c.tipo, emissao: c.emissao || null, nf: semZeros(c.nf), serie: semZeros(c.serie),
+            cep: c.cepDestino, cidade: c.cidade, uf: c.uf, valor_nf: c.valorNf, peso: c.pesoUsado, metodo: c.metodo, cobrado: c.cobrado, tabela: c.esperado, diferenca: c.diferenca,
+            resultado: c.resultado, composicao: c.composicao, detalhe: c.detalhe, motivo: c.motivo,
+          })),
+          email,
+        )
+      }
+      setRepetidas(rep)
+      setAvisoAberto(rep.length > 0)
+      setHistorico(`${grupos.size} fatura(s) guardada(s) no histórico.`)
+    } catch (e) {
+      setHistorico(`Histórico não gravado: ${(e as Error).message}. Rode o SQL auditoria_historico.sql no Supabase.`)
+    }
+  }
+
+  const repetidasPorCte = useMemo(() => new Set(repetidas.map((r) => r.chave)), [repetidas])
 
   const porTransp = useMemo(() => {
     const m = new Map<string, Resumo>()
@@ -202,11 +276,20 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
         cabecalho: ['Transportadora', 'Faturas', 'CT-es', 'Total das faturas', 'Cobrado nos auditados', 'Pela tabela', 'Diferença', 'Cobrado a mais (R$)', 'Cobrado a menos (R$)', 'A mais (qtd)', 'A menos (qtd)', 'Corretos', 'Não auditados'],
         linhas: porTransp.map(([t, r]) => [t, r.faturas.size, r.ctes, r2(r.cobrado), r2(r.cobradoAuditado), r2(r.esperado), r2(r.cobradoAuditado - r.esperado), r2(r.aMais), r2(r.aMenos), r.qtd.a_mais, r.qtd.a_menos, r.qtd.ok, r.qtd.nao_auditado]),
       },
+      ...(repetidas.length
+        ? [
+            {
+              nome: 'Notas repetidas',
+              cabecalho: ['NF', 'Série', 'Transportadora', 'Fatura', 'CT-e', 'Tipo', 'Cobrado', 'Já auditada na fatura', 'Da transportadora', 'CT-e anterior', 'Tipo anterior', 'Cobrado antes', 'Quando'],
+              linhas: repetidas.map((r) => [r.nf, r.serie, r.atual.transportadora, r.atual.numFatura, r.atual.cte, r.atual.tipo, r.atual.cobrado, r.outra.fatura, r.outra.transportadora, r.outra.cte, r.outra.tipo, r.outra.cobrado, r.outra.quando]),
+            },
+          ]
+        : []),
       {
         nome: 'CT-es',
         cabecalho: cab,
         linhas: res.map((c) => [
-          c.transportadora, c.fatura, ROTULO[c.resultado], c.cte, c.ctrc, c.tipo, dataBr(c.emissao), c.serie, c.nf, c.pedido, c.cidade, c.uf, c.cepDestino, c.valorNf, c.pesoReal, c.m3, c.pesoCalc, c.pesoUsado,
+          c.transportadora, c.numFatura, ROTULO[c.resultado], c.cte, c.ctrc, c.tipo, dataBr(c.emissao), c.serie, c.nf, c.pedido, c.cidade, c.uf, c.cepDestino, c.valorNf, c.pesoReal, c.m3, c.pesoCalc, c.pesoUsado,
           c.metodo, c.cobrado, c.esperado, c.diferenca, c.aliquota,
           Object.entries(c.composicao).map(([k, v]) => `${k} ${v.toFixed(2)}`).join('; '),
           c.detalhe.filter((d) => !d.info).map((d) => `${d.item} ${d.valor.toFixed(2)}`).join('; '),
@@ -326,11 +409,75 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
         )}
         {regrasErro && <p className="suave">{regrasErro}</p>}
         {lendo && <p className="suave">{lendo}</p>}
+        {historico && !lendo && <p className="suave" style={{ marginBottom: 0 }}>{historico}</p>}
         {erro && <p className="erro">{erro}</p>}
       </div>
 
+      {avisoAberto && repetidas.length > 0 && (
+        <div className="modal-fundo">
+          <div className="modal">
+            <h3 style={{ marginTop: 0 }}>Atenção: {repetidas.length === 1 ? 'nota já auditada' : `${num(repetidas.length)} notas já auditadas`}</h3>
+            <div style={{ maxHeight: '55vh', overflowY: 'auto' }}>
+              {repetidas.slice(0, 300).map((r, i) => (
+                <p key={i} style={{ margin: '6px 0' }}>
+                  A nota <b>{r.nf}-{r.serie}</b> (CT-e {r.atual.cte}, fatura {r.atual.numFatura} da {r.atual.transportadora}) já foi auditada na fatura <b>{r.outra.fatura}</b>, da transportadora{' '}
+                  <b>{r.outra.transportadora}</b> (CT-e {r.outra.cte}{r.outra.tipo ? `, ${r.outra.tipo}` : ''}{r.outra.quando ? `, ${r.outra.quando}` : ''}).
+                </p>
+              ))}
+              {repetidas.length > 300 && <p className="suave">… e mais {num(repetidas.length - 300)}. Todas ficam no quadro abaixo e no Excel.</p>}
+            </div>
+            <div className="linha" style={{ marginTop: 14, justifyContent: 'flex-end' }}>
+              <button className="btn primario" onClick={() => setAvisoAberto(false)}>
+                OK, ciente
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {res && (
         <>
+          {repetidas.length > 0 && (
+            <div className="card" style={{ marginTop: 14, borderLeft: '3px solid #ff6b6b' }}>
+              <b>Notas já auditadas em outra fatura ({num(repetidas.length)})</b> <span className="suave">para analisar se houve cobrança em duplicidade</span>
+              <table style={{ marginTop: 8 }}>
+                <thead>
+                  <tr>
+                    <th>NF-série</th>
+                    <th>Nesta auditoria</th>
+                    <th className="num">Cobrado</th>
+                    <th>Já auditada em</th>
+                    <th className="num">Cobrado antes</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {repetidas.map((r, i) => (
+                    <tr key={i}>
+                      <td>
+                        {r.nf}-{r.serie}
+                      </td>
+                      <td className="quebra" style={{ whiteSpace: 'normal' }}>
+                        {r.atual.transportadora} · fatura {r.atual.numFatura}
+                        <div className="suave">
+                          CT-e {r.atual.cte} · {r.atual.tipo}
+                        </div>
+                      </td>
+                      <td className="num">{moeda(r.atual.cobrado)}</td>
+                      <td style={{ whiteSpace: 'normal' }}>
+                        {r.outra.transportadora} · fatura {r.outra.fatura}
+                        <div className="suave">
+                          CT-e {r.outra.cte}
+                          {r.outra.tipo ? ` · ${r.outra.tipo}` : ''}
+                          {r.outra.quando ? ` · ${r.outra.quando}` : ''}
+                        </div>
+                      </td>
+                      <td className="num">{moeda(r.outra.cobrado)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
           {porTransp.length > 1 && (
             <div className="card" style={{ marginTop: 14 }}>
               <b>Resultado por transportadora</b> <span className="suave">(clique numa linha para ver só ela)</span>
@@ -427,9 +574,12 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
               </thead>
               <tbody>
                 {lista.slice(0, 1500).map((c) => (
-                  <Fragment key={c.fatura + c.ctrc + c.cte}>
+                  <Fragment key={chaveCte(c) + c.ctrc}>
                     <tr>
-                      <td style={{ color: COR[c.resultado] }}>{CURTO[c.resultado]}</td>
+                      <td style={{ color: COR[c.resultado] }}>
+                        {CURTO[c.resultado]}
+                        {repetidasPorCte.has(chaveCte(c)) && <div className="chip" title="Nota já auditada em outra fatura">repetida</div>}
+                      </td>
                       <td>
                         {c.cte}
                         <div className="suave">
