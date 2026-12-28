@@ -359,10 +359,10 @@ export default function AbaAuditoria({ email = '' }: { email?: string }) {
                       <td className="num">{moeda(r.esperado)}</td>
                       <td className="num" style={{ color: r.cobradoAuditado - r.esperado > TOLERANCIA ? '#ff6b6b' : undefined, fontWeight: 600 }}>{moeda(r.cobradoAuditado - r.esperado)}</td>
                       <td className="num" style={{ color: COR.a_mais }}>
-                        {r.qtd.a_mais} · {moeda(r.aMais)}
+                        {moeda(r.aMais)}
                       </td>
                       <td className="num" style={{ color: COR.a_menos }}>
-                        {r.qtd.a_menos} · {moeda(r.aMenos)}
+                        {moeda(r.aMenos)}
                       </td>
                       <td className="num">{r.qtd.ok}</td>
                       <td className="num">{r.qtd.nao_auditado}</td>
