@@ -188,6 +188,7 @@ export interface CteAuditado extends CteFatura {
   detalhe: ItemCalculo[]
 }
 
+// Dropshipping (série 35): sai da Filial SP ou da Matriz, conforme a transportadora (Daniel, 28/12/2026); aparece como DROP no método.
 const FILIAL_DA_ORIGEM: Record<string, Filial> = { MATRIZ: 'Matriz', 'FILIAL SP': 'Filial SP', 'FILIAL RJ': 'Filial RJ', 'FILIAL MG': 'Filial MG', 'FILIAL PE': 'Filial PE' }
 
 /** Diferença até este valor (R$) conta como igual: arredondamentos do SSW. */
@@ -209,7 +210,9 @@ export function auditarFatura(ctes: CteFatura[], transportadora: string, lidas: 
     const base = { ...c, esperado: null, diferenca: null, metodo: '', filial: null, pesoUsado: c.pesoReal, detalhe: [] as ItemCalculo[] }
     if (/DEVOL|REVERS/.test(c.tipo)) return { ...base, resultado: 'nao_auditado', motivo: `Tipo ${c.tipo}: regra de cálculo de devolução/reversa ainda não definida.` }
     const { origem } = origemDaNota(`${c.nf}-${c.serie}`, c.uf)
-    const filial = FILIAL_DA_ORIGEM[origem] ?? null
+    // DROP: Filial SP se a transportadora tem tabela vigente saindo de lá; senão, Matriz.
+    const filial: Filial | null =
+      origem === 'DROPSHIPPING' ? (daTransp.some((l) => filialDoMetodo(l.metodo.metodo_id) === 'Filial SP') ? 'Filial SP' : 'Matriz') : (FILIAL_DA_ORIGEM[origem] ?? null)
     if (!filial) return { ...base, resultado: 'nao_auditado', motivo: `Série ${c.serie || '—'} sem filial conhecida (${origem}).` }
     const candidatos = daTransp.filter((l) => filialDoMetodo(l.metodo.metodo_id) === filial)
     if (!candidatos.length) return { ...base, filial, resultado: 'nao_auditado', motivo: `Nenhuma tabela vigente de ${transportadora} saindo de ${filial} guardada no KiwiSystem.` }
@@ -242,6 +245,6 @@ export function auditarFatura(ctes: CteFatura[], transportadora: string, lidas: 
     const motivo =
       (contas.length > 1 ? `Mais de um método atende (${contas.map((x) => `${x.l.metodo.metodo} ${moeda(x.total)}`).join('; ')}); usado o mais próximo do cobrado. ` : '') +
       (Math.abs(icmsPct - c.aliquota) > 0.01 && c.aliquota ? `Alíquota de ICMS na fatura ${c.aliquota}% e na conta ${icmsPct}%.` : '')
-    return { ...base, filial, metodo: melhor.l.metodo.metodo, pesoUsado: r2(melhor.peso), esperado: melhor.total, diferenca: dif, resultado, motivo: motivo.trim(), detalhe: melhor.detalhe }
+    return { ...base, filial, metodo: melhor.l.metodo.metodo + (origem === 'DROPSHIPPING' ? ' (DROP)' : ''), pesoUsado: r2(melhor.peso), esperado: melhor.total, diferenca: dif, resultado, motivo: motivo.trim(), detalhe: melhor.detalhe }
   })
 }
