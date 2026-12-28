@@ -188,7 +188,8 @@ export interface CteAuditado extends CteFatura {
   detalhe: ItemCalculo[]
 }
 
-const FILIAL_DA_ORIGEM: Record<string, Filial> = { MATRIZ: 'Matriz', 'FILIAL SP': 'Filial SP', 'FILIAL RJ': 'Filial RJ', 'FILIAL MG': 'Filial MG', 'FILIAL PE': 'Filial PE' }
+// Dropshipping (série 35) sai na prática da Filial SP (Daniel, 28/12/2026); aparece como DROP no método.
+const FILIAL_DA_ORIGEM: Record<string, Filial> = { MATRIZ: 'Matriz', 'FILIAL SP': 'Filial SP', 'FILIAL RJ': 'Filial RJ', 'FILIAL MG': 'Filial MG', 'FILIAL PE': 'Filial PE', DROPSHIPPING: 'Filial SP' }
 
 /** Diferença até este valor (R$) conta como igual: arredondamentos do SSW. */
 export const TOLERANCIA = 0.1
@@ -242,6 +243,6 @@ export function auditarFatura(ctes: CteFatura[], transportadora: string, lidas: 
     const motivo =
       (contas.length > 1 ? `Mais de um método atende (${contas.map((x) => `${x.l.metodo.metodo} ${moeda(x.total)}`).join('; ')}); usado o mais próximo do cobrado. ` : '') +
       (Math.abs(icmsPct - c.aliquota) > 0.01 && c.aliquota ? `Alíquota de ICMS na fatura ${c.aliquota}% e na conta ${icmsPct}%.` : '')
-    return { ...base, filial, metodo: melhor.l.metodo.metodo, pesoUsado: r2(melhor.peso), esperado: melhor.total, diferenca: dif, resultado, motivo: motivo.trim(), detalhe: melhor.detalhe }
+    return { ...base, filial, metodo: melhor.l.metodo.metodo + (origem === 'DROPSHIPPING' ? ' (DROP)' : ''), pesoUsado: r2(melhor.peso), esperado: melhor.total, diferenca: dif, resultado, motivo: motivo.trim(), detalhe: melhor.detalhe }
   })
 }
