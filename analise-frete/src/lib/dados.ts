@@ -503,6 +503,119 @@ export async function salvarRegraAuditoria(regra: RegraAuditoria, email: string)
   if (error) throw new Error(error.message)
 }
 
+// ---------- Histórico da Auditoria de Frete (tabelas auditoria_faturas e auditoria_ctes) ----------
+
+export interface FaturaAuditada {
+  id?: string
+  transportadora: string
+  fatura: string
+  arquivo: string | null
+  cnpj: string | null
+  qtd_ctes: number
+  total_cobrado: number
+  total_tabela: number
+  cobrado_auditado: number
+  a_mais: number
+  a_menos: number
+  corretos: number
+  nao_auditados: number
+  auditado_em?: string
+  auditado_por?: string | null
+}
+
+export interface CteAuditadoSalvo {
+  id?: number
+  fatura_id?: string
+  transportadora: string
+  fatura: string
+  cte: string
+  ctrc: string
+  tipo: string
+  emissao: string | null
+  nf: string
+  serie: string
+  cep: string
+  cidade: string
+  uf: string
+  valor_nf: number
+  peso: number
+  metodo: string
+  cobrado: number
+  tabela: number | null
+  diferenca: number | null
+  resultado: string
+  composicao: Record<string, number>
+  detalhe: unknown
+  motivo: string
+}
+
+const precisaSupabase = () => {
+  if (!supabase) throw new Error('O histórico da auditoria precisa do Supabase.')
+  return supabase
+}
+
+/** Grava (ou substitui, se a mesma fatura da mesma transportadora já foi auditada) a fatura e os CT-es dela. */
+export async function salvarFaturaAuditada(f: FaturaAuditada, ctes: CteAuditadoSalvo[], email: string): Promise<string> {
+  const sb = precisaSupabase()
+  const { data, error } = await sb
+    .from('auditoria_faturas')
+    .upsert({ ...f, auditado_em: new Date().toISOString(), auditado_por: email || null }, { onConflict: 'transportadora,fatura' })
+    .select('id')
+    .single()
+  if (error) throw new Error(error.message)
+  const id = data.id as string
+  const del = await sb.from('auditoria_ctes').delete().eq('fatura_id', id)
+  if (del.error) throw new Error(del.error.message)
+  for (let i = 0; i < ctes.length; i += 500) {
+    const { error: e2 } = await sb.from('auditoria_ctes').insert(ctes.slice(i, i + 500).map((c) => ({ ...c, fatura_id: id })))
+    if (e2) throw new Error(e2.message)
+  }
+  return id
+}
+
+/** CT-es já guardados no histórico com alguma dessas notas (número da NF sem zeros à esquerda). */
+export async function buscarNotasAuditadas(nfs: string[]): Promise<(CteAuditadoSalvo & { auditado_em: string | null })[]> {
+  const sb = precisaSupabase()
+  const unicas = [...new Set(nfs.filter(Boolean))]
+  const out: (CteAuditadoSalvo & { auditado_em: string | null })[] = []
+  for (let i = 0; i < unicas.length; i += 200) {
+    const { data, error } = await sb
+      .from('auditoria_ctes')
+      .select('fatura_id, transportadora, fatura, cte, ctrc, tipo, emissao, nf, serie, cobrado, tabela, diferenca, resultado, auditoria_faturas(auditado_em)')
+      .in('nf', unicas.slice(i, i + 200))
+    if (error) throw new Error(error.message)
+    for (const r of (data ?? []) as Record<string, unknown>[]) {
+      const fat = r.auditoria_faturas as { auditado_em?: string } | null
+      out.push({ ...(r as unknown as CteAuditadoSalvo), auditado_em: fat?.auditado_em ?? null })
+    }
+  }
+  return out
+}
+
+export async function listarFaturasAuditadas(): Promise<FaturaAuditada[]> {
+  const sb = precisaSupabase()
+  const { data, error } = await sb.from('auditoria_faturas').select('*').order('auditado_em', { ascending: false })
+  if (error) throw new Error(error.message)
+  return (data ?? []) as FaturaAuditada[]
+}
+
+export async function listarCtesDaFatura(faturaId: string): Promise<CteAuditadoSalvo[]> {
+  const sb = precisaSupabase()
+  const out: CteAuditadoSalvo[] = []
+  for (let de = 0; ; de += 1000) {
+    const { data, error } = await sb.from('auditoria_ctes').select('*').eq('fatura_id', faturaId).order('id').range(de, de + 999)
+    if (error) throw new Error(error.message)
+    out.push(...((data ?? []) as CteAuditadoSalvo[]))
+    if (!data || data.length < 1000) return out
+  }
+}
+
+export async function excluirFaturaAuditada(faturaId: string): Promise<void> {
+  const sb = precisaSupabase()
+  const { error } = await sb.from('auditoria_faturas').delete().eq('id', faturaId)
+  if (error) throw new Error(error.message)
+}
+
 function lerLocal<T>(chave: string, padrao: T): T {
   try {
     const v = localStorage.getItem(chave)
