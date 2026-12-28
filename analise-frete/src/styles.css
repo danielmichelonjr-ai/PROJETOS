@@ -171,3 +171,9 @@ tr.detalhe-tabela > td { background: rgba(255, 255, 255, 0.03); padding: 14px 16
 table.sub { width: 100%; font-size: 0.88rem; }
 table.sub th { position: static; }
 details > summary { cursor: pointer; color: var(--amarelo); }
+
+/* Auditoria de Frete: tabela compacta, sem rolagem lateral. */
+.auditoria table { font-size: 0.82rem; }
+.auditoria th, .auditoria td { padding: 6px 6px; }
+.auditoria td.quebra, .auditoria td.quebra td { white-space: normal; }
+.auditoria td.quebra table td { padding: 4px 6px; }
